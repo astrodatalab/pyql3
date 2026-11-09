@@ -2,6 +2,17 @@
 
 [GitHub releases page](https://github.com/astrodatalab/pyql3/releases).
 
+## v3.1.1
+
+- **Improved load speed.** Every time it started, the downloaded app rebuilt matplotlib's font
+  cache. QuickLook 3 no longer depends on matplotlib, so that step is gone. This can potentially save a lot on load time. 
+- **Moved the splash screen earlier in startup.** It now appears as soon as the app starts,
+  rather than just before the main window.
+- **Corrected the inverted cividis colormap.** With Invert Colormap, cividis is now exactly cividis
+  reversed; before, it was a slightly different map. The other colormaps are unchanged.
+- **Removed the "matplotlib" submenu from the histogram's right-click menu.** Display ➔ Colormap
+  still offers the same colormaps.
+
 ## v3.1.0
 
 

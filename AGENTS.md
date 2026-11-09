@@ -715,7 +715,11 @@ Before tagging:
   locally**: when the tests fail on CI, the packaging steps never run.
 - **Write the tag's section in `CHANGELOG.md` first**, headed exactly `## vX.Y.Z`. The release
   job posts that section as the GitHub release description, above GitHub's compare link; a tag
-  without one is released with a warning and no notes.
+  without one is released with a warning and no notes. The bold text opening each bullet states
+  in plain language what changed ("Improved load speed", "Corrected the inverted cividis
+  colormap"), not a headline or a claim with figures ("opens in 2 seconds instead of 13"). Keep
+  the text after it short, and leave out timings and other measurements: they depend on the
+  computer and mean little to most users.
 
 ## Repo conventions
 
