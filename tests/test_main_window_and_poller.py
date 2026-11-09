@@ -817,3 +817,46 @@ def test_an_unreadable_poll_dir_warns_and_launches_without_the_watch(run_main, t
     finally:
         for win in windows:
             win.close()
+
+
+def test_the_splash_is_shown_before_the_slow_imports(tmp_path):
+    """Importing `MainWindow` (astropy, pyqtgraph and the viewer) is most of a launch, so the
+    splash screen has to be up before it, or the user sees nothing until the window itself
+    appears (BUGS.md R96). Run in a fresh interpreter: the suite has imported everything."""
+    import ast
+    import os
+    import pathlib
+    import subprocess
+    import sys
+
+    script = (
+        "import importlib.util, sys\n"
+        "from PySide6 import QtWidgets\n"
+        "loaded_at_splash = []\n"
+        "class Splash(QtWidgets.QSplashScreen):\n"
+        "    def show(self):\n"
+        "        loaded_at_splash.append(sorted(m for m in\n"
+        "            ('pyql3.gui.main_window', 'astropy', 'pyqtgraph') if m in sys.modules))\n"
+        "        super().show()\n"
+        "class App(QtWidgets.QApplication):\n"
+        "    def exec(self):\n"
+        "        return 0\n"
+        "QtWidgets.QSplashScreen, QtWidgets.QApplication = Splash, App\n"
+        "spec = importlib.util.spec_from_file_location('pyql3_main_script', 'main.py')\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "sys.argv = ['main.py']\n"
+        "try:\n"
+        "    module.main()\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        "print(loaded_at_splash)\n"
+    )
+    # The window reads and writes ~/.pyql3/config.json; keep it in tmp_path on every platform.
+    environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen",
+                   "HOME": str(tmp_path), "USERPROFILE": str(tmp_path)}
+    out = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                         env=environment, cwd=pathlib.Path(__file__).resolve().parent.parent,
+                         timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert ast.literal_eval(out.stdout.strip().splitlines()[-1]) == [[]], out.stdout

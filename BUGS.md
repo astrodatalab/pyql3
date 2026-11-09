@@ -6527,6 +6527,78 @@ hovering the region), `_remove_from_scene` first makes the scene forget it, as `
 does. Both steps are now one implementation in `pyql3/gui/scene_items.py`, used by the tool
 dialogs and the region layer.
 
+## R96. The bundled application takes 13 s to show its window, rebuilding matplotlib's font cache at every launch
+
+- **Status:** ✅ FIXED — matplotlib and cmcrameri are no longer dependencies; the colormaps are tables in `pyql3/data/colormaps`, read by `pyql3/gui/colormaps.py`; `pyinstaller_hooks/hook-astropy.py` keeps the build working without matplotlib; `main.py` shows the splash screen before importing `MainWindow`. Covered by `tests/test_colormaps.py::test_startup_and_colormaps_never_load_the_matplotlib_font_manager`, `::test_every_menu_colormap_shows_its_own_colours`, `::test_invert_reverses_every_menu_colormap`, `::test_the_default_colormap_is_oslo` and `tests/test_main_window_and_poller.py::test_the_splash_is_shown_before_the_slow_imports`
+- **Severity:** high — every launch of the bundle; on macOS nothing is on screen for 13 s, the splash screen included
+- **Files:** `pyql3/gui/viewers/image_viewer.py` (`import cmcrameri.cm`, `set_colormap`), `pyproject.toml`, `QuickLook3.spec`
+- **Related:** found 2026-11-08 while measuring startup time. Not a regression: every bundle built with matplotlib had it.
+
+### Symptom
+Time from launch to the main window being shown, on an Apple Silicon Mac with 1077 fonts
+installed, run offscreen with `HOME` and `TMPDIR` pointed at an empty directory:
+
+| | launch to window |
+|---|---|
+| bundle built 2026-10-22 (df5b039's dependencies), 3 launches | 13.0–13.4 s |
+| source at df5b039, matplotlib cache present | 1.16–1.23 s |
+| source at df5b039, no matplotlib cache | 13.0–13.5 s |
+| bundle after the fix, 3 launches | 1.67–2.36 s |
+
+The splash screen does not help: `main.py` imports `MainWindow` at the top of the file, so the
+splash is shown only once the imports, and with them the font scan, are done.
+
+### Reproduction
+At df5b039, with matplotlib 3.11.1 and cmcrameri 1.9 installed:
+```bash
+HOME=$(mktemp -d) uv run python -c \
+  "import time; t = time.perf_counter(); import pyql3.gui.main_window; print(f'{time.perf_counter() - t:.1f} s')"
+```
+prints about 13 s (matplotlib's "building the font cache" message appears after 5 s, from a
+timer). With an existing `~/.matplotlib` the same import takes about 0.7 s.
+`system_profiler -xml SPFontsDataType` alone takes 10.5 s on that machine.
+
+### Root cause
+Three things together:
+1. `import cmcrameri.cm`, at the top of `image_viewer.py`, imports `matplotlib.pyplot` to
+   register its colormaps, which loads `matplotlib.font_manager`. pyqtgraph 0.14.0 does the
+   same on its own: every `ImageView`'s histogram builds a `ColorMapMenu`, whose
+   `find_mpl_leftovers()` calls `colormap.listMaps('matplotlib')`, which imports
+   `matplotlib.pyplot`; `pg.colormap.getFromMatplotlib`, which `set_colormap` used for 15 of
+   the 20 menu entries and for every inverted map, imports it too.
+2. With no cache, `FontManager()` lists the system fonts, and on macOS that includes
+   `system_profiler -xml SPFontsDataType`: 10.6 s of the 11 s.
+3. PyInstaller's runtime hook `pyi_rth_mplconfig.py` (PyInstaller 6.21) points `MPLCONFIGDIR`
+   at a new temporary directory at every launch and deletes it at exit, so the bundle never has
+   a cache. A custom runtime hook in the spec cannot override it: PyInstaller runs those before
+   its own.
+
+### Fix
+matplotlib and cmcrameri are removed from the dependencies, and with them contourpy, cycler,
+fonttools, kiwisolver and pyparsing, which only matplotlib needed. The 15 menu colormaps that
+pyqtgraph does not ship are 256-row RGB tables in `pyql3/data/colormaps`, written once from
+cmcrameri 1.9 and matplotlib 3.11.1 (provenance and licences in `NOTICE.txt` there).
+`pyql3/gui/colormaps.py` builds a `pg.ColorMap` from a table or from pyqtgraph's own map, and
+Invert reverses it instead of looking up matplotlib's `<name>_r`.
+
+Over all 256 entries of every menu map, plain and inverted, the colours shown differ from before
+by at most 1 level in 8 bits, with one exception: inverted cividis was matplotlib's `cividis_r`,
+up to 23 levels from pyqtgraph's `cividis` reversed, and is now the uninverted map reversed.
+With matplotlib not installed, pyqtgraph skips its matplotlib code, so its own right-click menu
+on the histogram's colour bar no longer has a "matplotlib" submenu. The bundle is 232 MB, down
+from 252 MB.
+
+Without matplotlib, PyInstaller's contributed astropy hook stopped the build:
+`collect_submodules('astropy')` imports `astropy.visualization.wcsaxes`, which calls
+`pytest.importorskip("matplotlib")` when pytest is importable (it is, in the dev group), and
+pytest's `Skipped` is a `BaseException` that PyInstaller does not catch.
+`pyinstaller_hooks/hook-astropy.py`, on the spec's `hookspath`, replaces that hook and leaves
+`wcsaxes`, which needs matplotlib, out.
+
+`main.py` now imports `MainWindow` inside `main()`, after the splash screen is shown and
+painted. From source, the splash appears 111–112 ms after the interpreter starts, instead of
+411–439 ms; the event loop is reached at the same time as before (1.60–1.62 s, offscreen).
+
 ## R65–R80, R84, R86–R88, R90–R95. Minor items
 
 | # | File | Issue | Fix (proposed) |

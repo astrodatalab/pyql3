@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout,
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QShortcut
 from pyql3.core.fits_reader import FitsReader, NoImageData
 from pyql3.core.header_info import UNKNOWN_UNIT
+from pyql3.gui import colormaps
 from pyql3.gui.dialogs.header_editor import HeaderEditorDialog
 from pyql3.gui.viewers.image_viewer import ImageViewer
 from pyql3.gui.tools.base_tool import as_center
@@ -199,14 +200,7 @@ class MainWindow(QMainWindow):
         self.cmap_action_group = QActionGroup(self)
         self.cmap_actions = {}
         
-        colormap_groups = [
-            ("Perceptually Uniform", ["viridis", "plasma", "inferno", "magma", "cividis"]),
-            ("Sequential", ["gray", "Blues", "YlOrBr", "hot"]),
-            ("Scientific", ["cmc.oslo", "cmc.grayC", "cmc.devon", "cmc.lapaz", "cmc.vik", "cmc.roma"]),
-            ("Diverging", ["RdBu", "coolwarm", "bwr", "seismic", "Spectral"])
-        ]
-        
-        for i, (_group_name, cmaps) in enumerate(colormap_groups):
+        for i, (_group_name, cmaps) in enumerate(colormaps.MENU_GROUPS):
             if i > 0:
                 self.colormap_menu.addSeparator()
             for cmap in cmaps:
@@ -215,7 +209,7 @@ class MainWindow(QMainWindow):
                 self.cmap_action_group.addAction(act)
                 self.cmap_actions[cmap] = act
                 act.triggered.connect(lambda checked, c=cmap: self.image_viewer.set_colormap(cmap_name=c))
-                if cmap == "cmc.oslo":
+                if cmap == colormaps.DEFAULT:
                     act.setChecked(True)
                     
         invert_cmap_action = self.display_menu.addAction("Invert Colormap")

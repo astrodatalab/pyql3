@@ -18,12 +18,14 @@ pyql3/
 ├── analysis/
 │   └── strehl.py             # Pupil mask / diffraction-limited PSF / Strehl computation
 ├── data/                     # Bundled spectral line lists (*.txt), see Packaging
+│   └── colormaps/            # RGB tables for the Colormap menu, with their licences (NOTICE.txt)
 ├── gui/
 │   ├── main_window.py        # Main PySide6 application window & menu dispatch
 │   ├── window_manager.py     # The open windows, and where a new file opens
 │   ├── region_toolbar.py     # Optional vertical shape toolbar (icons painted, not files)
 │   ├── file_open.py          # Finder open-document events
 │   ├── scene_items.py        # Deleting graphics items taken off the image
+│   ├── colormaps.py          # The Colormap menu's maps, read from data/colormaps, not matplotlib
 │   ├── viewers/
 │   │   ├── image_viewer.py   # 2D/3D image display, WCS, scaling, & colormaps
 │   │   └── region_layer.py   # Drawing, hit-testing and rendering of regions
@@ -283,9 +285,10 @@ Every test touches Qt, so on a headless machine prefix with `QT_QPA_PLATFORM=off
 - `tests/test_plot_catalog.py`: Catalog marker and text-label lifecycle — removal on close, no accumulation across open/close, idempotent and teardown-safe close — plus FITS-table ingest: extension enumeration and selection, vector-column and masked-coordinate handling, and WCS round-tripping of RA/Dec columns; markers and labels following a flip, a new image and a view rotation, and the time a marker-control change takes on a 20,000-row RA/Dec catalog.
 - `tests/test_label_policy.py`: The shared overlay-label policy in `pyql3/gui/label_policy.py` — the cull margin and the `LabelDensityGuard` ceiling — run without a display.
 - `tests/test_menu_actions.py`: The `QAction.triggered` bool-vs-coordinate slot hazard and `as_center()` coercion (see the Qt slot gotcha in `AGENTS.md`).
-- `tests/test_main_window_and_poller.py`: `MainWindow` tool lifecycle, 2D guards, `DirectoryPoller` service, and the interaction of the header editor and Save FITS As with auto-load.
+- `tests/test_main_window_and_poller.py`: `MainWindow` tool lifecycle, 2D guards, `DirectoryPoller` service, the interaction of the header editor and Save FITS As with auto-load, and `main.py`'s launch: `--poll-dir`, and the splash screen shown before the slow imports.
 - `tests/test_poller.py`: Settle detection for files still being written, burst coalescing, the auto-load retry/backoff path, and the cancelling of stale retries.
-- `tests/test_packaging_assets.py`: Bundled line lists and `cmcrameri` colormaps are present, and `QuickLook3.spec` registers every asset, the bundle identifier, and the FITS document types.
+- `tests/test_packaging_assets.py`: Bundled line lists are present, and `QuickLook3.spec` registers every asset, the bundle identifier, and the FITS document types.
+- `tests/test_colormaps.py`: Every entry of the Colormap menu shows its own colours, plain and inverted, from the tables in `pyql3/data/colormaps`, and building a window never loads matplotlib's font manager (see `BUGS.md` R96).
 - `tests/test_cli_install.py`: The `quicklook3` launcher — side-effect-free planning, argument forwarding and quoting, venv interpreter preservation, quarantine guard, disk-image and foreign-file refusals, install directory choice.
 - `tests/test_file_open.py`: Finder open-document routing (queueing before the window exists, real `QFileOpenEvent` delivery) and the Install Command Line Tool menu action, including that declining the confirmation writes nothing.
 - `tests/test_multi_window.py`: Several main windows at once — what each window owns, what stays process-wide (the window list and most-recently-used order, the shared `ConfigManager`, one poller per directory), and what a closing window must release.

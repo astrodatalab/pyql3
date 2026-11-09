@@ -9,8 +9,6 @@ binaries = []
 hiddenimports = []
 tmp_ret = collect_all('photutils')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
-tmp_ret = collect_all('cmcrameri')
-datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 # ds9 region import/export. `regions` carries six compiled `_geometry` extensions that
 # PyInstaller does not find from the imports alone; the build verification greps for them.
 tmp_ret = collect_all('regions')
@@ -23,13 +21,14 @@ a = Analysis(
     binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
-    hookspath=[],
+    # hook-astropy.py replaces the contributed astropy hook, which stops the build when
+    # matplotlib is not installed (see the hook's docstring).
+    hookspath=['pyinstaller_hooks'],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[],
     noarchive=False,
     optimize=0,
-    module_collection_mode={'cmcrameri': 'py'},
 )
 pyz = PYZ(a.pure)
 

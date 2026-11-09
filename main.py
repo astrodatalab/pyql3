@@ -6,9 +6,10 @@ from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtCore import Qt
 from pyql3 import get_resource_path
 from pyql3.gui.file_open import FileOpenHandler
-from pyql3.gui.main_window import MainWindow
 from pyql3.gui.window_manager import get_window_manager
 from pyql3.services.poller import is_fits_path
+# MainWindow is imported inside main(), after the splash screen is shown: that import (astropy,
+# pyqtgraph and the viewer) is most of the launch time. Keep slow imports out of this list.
 
 
 def install_cli():
@@ -76,7 +77,10 @@ def main():
         splash.showMessage("Loading QuickLook 3...", Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignCenter, Qt.GlobalColor.white)
         splash.show()
         app.processEvents()
-        
+
+    # Only now, with the splash on screen (see the note at the top of this file).
+    from pyql3.gui.main_window import MainWindow
+
     manager = get_window_manager()
     window = MainWindow()
     window.show()

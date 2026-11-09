@@ -16,9 +16,13 @@ found_lines = list(dist_dir.glob('**/*lines.txt'))
 if not found_lines:
     print('ERROR: No line list text files found in dist build artifact!')
     sys.exit(1)
-found_cmc = list(dist_dir.glob('**/cmcrameri*')) + list(dist_dir.glob('**/cmc*'))
-if not found_cmc:
-    print('ERROR: No cmcrameri assets found in dist build artifact!')
+# Colormap tables read in place of matplotlib (BUGS.md R96); without them the Colormap menu
+# shows viridis for most of its entries. Every table in the source tree must be bundled.
+required_cmaps = {p.name for p in pathlib.Path('pyql3/data/colormaps').glob('*.txt')}
+bundled_cmaps = {p.name for p in dist_dir.glob('**/pyql3/data/colormaps/*.txt')}
+if not required_cmaps or required_cmaps - bundled_cmaps:
+    print('ERROR: colormap tables missing from dist build artifact:',
+          sorted(required_cmaps - bundled_cmaps) or 'none found in pyql3/data/colormaps')
     sys.exit(1)
 # ds9 region support: six compiled extensions PyInstaller only picks up via collect_all.
 # Match the extension suffix, not just the directory -- a bare '_geometry/*' glob is

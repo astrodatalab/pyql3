@@ -10,8 +10,6 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "astropy>=8.0.1",
-    "cmcrameri>=1.9",
-    "matplotlib>=3.11.1",
     "numpy>=2.5.1",
     "photutils>=3.0.0",
     "pydantic>=2.13.4",
@@ -50,7 +48,7 @@ local_scheme = "node-and-date"
 packages = ["pyql3"]
 
 [tool.setuptools.package-data]
-"pyql3" = ["data/*", "icon.png"]
+"pyql3" = ["data/*", "data/colormaps/*", "icon.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -13,13 +13,7 @@ from pyql3.core.header_info import (UNKNOWN_UNIT, build_wcs, data_keywords, data
                                     default_axes, has_world_axes, header_value_scale,
                                     in_microns, spectral_axis, spectral_unit, stated_unit,
                                     total_dn_multiplier, unit_name, world_axis_label)
-
-try:
-    # Imported for its side effect: this registers the Crameri colormaps with
-    # matplotlib, which pg.colormap.getFromMatplotlib() then looks up by name.
-    import cmcrameri.cm  # noqa: F401
-except ImportError:
-    pass
+from pyql3.gui import colormaps
 
 def _finite(*values):
     """True when every value is a real number worth putting in a coordinate readout.
@@ -184,8 +178,8 @@ class ImageViewer(QWidget):
         self.imv.timeLine.setPen(pg.mkPen('y', width=3))
         self.imv.timeLine.setHoverPen(pg.mkPen('y', width=5))
         
-        self.set_colormap('cmc.oslo')
-        
+        self.set_colormap(colormaps.DEFAULT)
+
         # Data state
         self.raw_data = None
         self.transposed_data = None
@@ -2343,64 +2337,24 @@ class ImageViewer(QWidget):
         return f"WCS: {'  |  '.join(parts)}"
 
     def set_colormap(self, cmap_name=None, invert=None):
+        """Show the colormap `cmap_name`, reversed when `invert`; either left as None keeps
+        the current choice. The maps come from `pyql3.gui.colormaps`, never from matplotlib
+        (BUGS.md R96)."""
         if cmap_name is not None:
             self.current_cmap_name = cmap_name
         else:
-            cmap_name = getattr(self, 'current_cmap_name', 'cmc.oslo')
-            
+            cmap_name = getattr(self, 'current_cmap_name', colormaps.DEFAULT)
+
         if invert is not None:
             self.is_cmap_inverted = invert
         else:
             invert = getattr(self, 'is_cmap_inverted', False)
-            
-        lookup_name = cmap_name
-        if invert:
-            if lookup_name.endswith('_r'):
-                lookup_name = lookup_name[:-2]
-            else:
-                lookup_name = lookup_name + '_r'
-                
-        try:
-            import pyqtgraph as pg
 
-            cmap = None
-            # 1. Try pyqtgraph native colormap
-            try:
-                cmap = pg.colormap.get(lookup_name)
-            except Exception:
-                pass
-
-            # 2. Try matplotlib / cmcrameri colormap
-            if cmap is None:
-                try:
-                    # Side-effect import; see the note at the top of this module.
-                    import cmcrameri.cm  # noqa: F401
-                except ImportError:
-                    pass
-                try:
-                    cmap = pg.colormap.getFromMatplotlib(lookup_name)
-                except Exception:
-                    pass
-
-            # 3. Try with/without cmc. prefix
-            if cmap is None:
-                alt_name = lookup_name[4:] if lookup_name.startswith('cmc.') else 'cmc.' + lookup_name
-                try:
-                    cmap = pg.colormap.getFromMatplotlib(alt_name)
-                except Exception:
-                    pass
-
-            # 4. Fallback to viridis or grey if requested colormap is unavailable
-            if cmap is None:
-                try:
-                    cmap = pg.colormap.get('viridis')
-                except Exception:
-                    cmap = pg.colormap.get('grey')
-
-            if cmap is not None:
-                self.imv.setColorMap(cmap)
-        except Exception as e:
-            print(f"Warning: Could not set colormap {lookup_name}: {e}")
+        cmap = colormaps.get(cmap_name, reverse=invert)
+        if cmap is None:
+            print(f"Warning: no colormap named {cmap_name!r}; showing {colormaps.FALLBACK}")
+            cmap = colormaps.get(colormaps.FALLBACK, reverse=invert)
+        self.imv.setColorMap(cmap)
 
     def colorbar_value(self, rendered):
         """The data value a rendered value stands for: the inverse of the active Scale.

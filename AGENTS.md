@@ -68,8 +68,12 @@ export PYQL3_TEST_CUBE="$HOME/path/to/s150531_a025002_Kn5_035.fits"
 
 ## Architecture
 
-Entry point `main.py` builds the `QApplication` and a single `MainWindow`
-(`pyql3/gui/main_window.py`), which owns:
+Entry point `main.py` builds the `QApplication`, shows the splash screen, and only then imports
+and builds a single `MainWindow`. **Keep that import inside `main()`**: importing
+`pyql3.gui.main_window` (astropy, pyqtgraph, the viewer) is most of a launch, and at the top of
+`main.py` it kept the splash off screen until the work was done (`BUGS.md` R96;
+`tests/test_main_window_and_poller.py::test_the_splash_is_shown_before_the_slow_imports`).
+`MainWindow` (`pyql3/gui/main_window.py`) owns:
 
 - **`ImageViewer`** (`pyql3/gui/viewers/image_viewer.py`, the largest file) — the central
   `pyqtgraph.ImageView`, axis mapping, z-collapse, scaling, colormaps, WCS readout, PA
@@ -577,15 +581,15 @@ Windows. Always build with `uv run pyinstaller --noconfirm QuickLook3.spec` — 
 `pyinstaller main.py` or inline `--add-data` parameters, in local scripts or in
 `.github/workflows/release.yml`.
 
-- Line lists (`pyql3/data/*.txt`), `pyql3/icon.png`, `cmcrameri` colormaps, `photutils`, and
-  `regions` must be registered in the spec via `datas` / `collect_all()`. `regions` carries
+- Line lists and colormap tables (`pyql3/data/`, `pyql3/data/colormaps/`), `pyql3/icon.png`,
+  `photutils`, and `regions` must be registered in the spec via `datas` / `collect_all()`. `regions` carries
   six compiled `_geometry` extension modules (`regions` 0.12) that PyInstaller's analysis does
   not find on its own, so ds9 import/export fails only in the frozen build if they are dropped.
   They arrive through `collect_all`'s **hiddenimports**, not its binaries — `collect_dynamic_libs`
   returns nothing for them.
 - Both `build_app.sh` and CI run an explicit verification step that greps `dist/` for the
-  bundled `*lines.txt`, `cmcrameri` and `regions/_geometry` assets before archiving. Keep that
-  check in place, and keep it matching on the **extension suffix**
+  bundled `*lines.txt`, every table in `pyql3/data/colormaps`, and the `regions/_geometry`
+  assets before archiving. Keep that check in place, and keep it matching on the **extension suffix**
   (`importlib.machinery.EXTENSION_SUFFIXES`; `.pyd` on Windows, `.so` elsewhere): a bare
   `regions/_geometry/*` glob is satisfied by the `__init__.py` and the `tests/` directory
   collected alongside them, so it passes on a build containing no compiled extension at all.
@@ -594,6 +598,27 @@ Windows. Always build with `uv run pyinstaller --noconfirm QuickLook3.spec` — 
   from `show()`, past any guard on construction; OpenGL views broke the release build twice
   (July and October 2026). The Surface plot was removed and Display Peak Fit is three 2D images
   for that reason; `tests/test_analysis_tools.py::test_no_module_imports_opengl` holds the line.
+- **Avoid matplotlib, and any dependency that requires it** (`BUGS.md` R96). The first import of
+  `matplotlib.font_manager` with no font cache lists every system font, which on macOS runs
+  `system_profiler SPFontsDataType`: 10.6 s on a Mac with 1077 fonts. PyInstaller's runtime hook
+  `pyi_rth_mplconfig` gives the bundle a new, empty `MPLCONFIGDIR` at every launch, so the bundle
+  paid that at every start and took 13 s to show its window; without matplotlib it takes about
+  1 s. pyql3 not importing it is not enough: pyqtgraph 0.14 imports `matplotlib.pyplot` while
+  building every `ImageView` whenever matplotlib is *installed* (the histogram's `ColorMapMenu`
+  calls `colormap.listMaps('matplotlib')`), so a dependency that merely pulls it in costs the
+  same. Colormaps are therefore 256-row RGB tables in `pyql3/data/colormaps`, read by
+  `pyql3/gui/colormaps.py`; a new colormap is a new table there, with its source and licence
+  added to that directory's `NOTICE.txt`, never a matplotlib lookup. `tests/test_colormaps.py::
+  test_startup_and_colormaps_never_load_the_matplotlib_font_manager` fails if matplotlib comes
+  back. Without matplotlib, PyInstaller's contributed astropy hook stops the build (it imports
+  `astropy.visualization.wcsaxes`, whose `pytest.importorskip("matplotlib")` raises a
+  `BaseException`), so `pyinstaller_hooks/hook-astropy.py`, on the spec's `hookspath`, replaces
+  it and leaves `wcsaxes` out; keep it while matplotlib is absent and pytest is in the build
+  environment. If matplotlib ever becomes unavoidable, import it only inside the tool that
+  needs it, and in `main.py`, when `sys.frozen` is set, point `MPLCONFIGDIR` at a persistent
+  directory before anything imports matplotlib, so only the first launch pays. It has to be
+  `main.py`: PyInstaller runs a spec's custom `runtime_hooks` before its own, and its hook
+  overwrites the variable.
 - Runtime resource lookups must go through `pyql3.get_resource_path()`, which handles the
   frozen `sys._MEIPASS` case.
 - Headless Linux CI needs system libs (`libegl1`, `libgl1`, `libglx-mesa0`, `libgl1-mesa-dri`,
