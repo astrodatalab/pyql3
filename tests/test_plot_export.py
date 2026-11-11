@@ -67,6 +67,125 @@ def test_the_export_window_does_not_offer_matplotlib(plot):
     assert any("CSV" in name for name in formats), formats
 
 
+@pytest.fixture
+def qt_save_dialogs():
+    """Qt's own save dialog on every platform, as on macOS: pyqtgraph opens it with `show()`,
+    and a native one is a real window nothing in the suite can close (`BUGS.md` M22)."""
+    from PySide6.QtCore import QCoreApplication, Qt
+
+    attribute = Qt.ApplicationAttribute.AA_DontUseNativeDialogs
+    before = QCoreApplication.testAttribute(attribute)
+    QCoreApplication.setAttribute(attribute, True)
+    yield
+    QCoreApplication.setAttribute(attribute, before)
+
+
+def _press_export(window, format_name):
+    """Choose `format_name` and press Export. Returns the save dialog."""
+    formats = window.ui.formatList
+    formats.setCurrentRow(next(row for row in range(formats.count())
+                               if format_name in formats.item(row).text()))
+    window.ui.exportBtn.click()
+    return window.currentExporter.fileDialog
+
+
+def test_the_export_window_closes_once_the_file_is_saved(plot, qt_save_dialogs, tmp_path):
+    """Left open after a save, it looked as if nothing had happened."""
+    window = plot.scene().exportDialog
+    window.show(plot.plotItem)
+    save_dialog = _press_export(window, "CSV")
+    target = tmp_path / "curve.csv"
+    save_dialog.selectFile(str(target))
+    save_dialog.accept()
+
+    assert target.exists()
+    assert not window.isVisible()
+    # and it opens again for the next export
+    window.show(plot.plotItem)
+    assert window.isVisible()
+
+
+def test_the_export_window_stays_open_when_the_save_is_cancelled(plot, qt_save_dialogs):
+    window = plot.scene().exportDialog
+    window.show(plot.plotItem)
+    save_dialog = _press_export(window, "CSV")
+    save_dialog.reject()
+
+    assert window.isVisible()
+
+
+@pytest.fixture
+def warnings_shown(monkeypatch):
+    """The text of each warning box, which is modal and would block the suite (`BUGS.md` M22)."""
+    from PySide6.QtWidgets import QMessageBox
+
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning",
+                        staticmethod(lambda parent, title, text, *rest: shown.append(text)))
+    return shown
+
+
+def test_a_file_that_cannot_be_written_is_reported_and_the_window_stays(
+        plot, qt_save_dialogs, warnings_shown, monkeypatch, tmp_path):
+    """pyqtgraph raises from a Qt slot, which prints a traceback the user never sees."""
+    window = plot.scene().exportDialog
+    window.show(plot.plotItem)
+    save_dialog = _press_export(window, "CSV")
+    target = tmp_path / "curve.csv"
+    writes = []
+
+    def export(self, fileName=None, **options):
+        writes.append(fileName)
+        raise PermissionError(13, "Permission denied", fileName)
+
+    monkeypatch.setattr(type(window.currentExporter), "export", export)
+    save_dialog.selectFile(str(target))
+    save_dialog.accept()
+
+    assert writes == [str(target)], "the file is written once, by this window"
+    assert len(warnings_shown) == 1
+    assert str(target) in warnings_shown[0] and "Permission denied" in warnings_shown[0]
+    assert window.isVisible(), "the window closed as if the export had worked"
+
+
+def test_an_export_that_cannot_start_is_reported(plot, qt_save_dialogs, warnings_shown):
+    """CSV needs a plot: with Entire Scene selected pyqtgraph raises `TypeError`."""
+    window = plot.scene().exportDialog
+    window.show(plot.plotItem)
+    window.ui.itemTree.setCurrentItem(window.ui.itemTree.topLevelItem(0))    # Entire Scene
+    formats = window.ui.formatList
+    formats.setCurrentRow(next(row for row in range(formats.count())
+                               if "CSV" in formats.item(row).text()))
+    window.ui.exportBtn.click()
+
+    assert warnings_shown == ['CSV export saves the data of a plot. Under "Item to export", '
+                              'select "Plot".']
+    assert window.isVisible()
+
+
+def test_csv_of_something_with_no_plot_says_to_use_another_format(qapp, qt_save_dialogs,
+                                                                  warnings_shown):
+    """The main image is a ViewBox with no plot around it, so there is no "Plot" to select."""
+    view = pg.GraphicsView()
+    box = pg.ViewBox()
+    view.setCentralItem(box)
+    window = attach_export_window(view)
+    view.show()
+    try:
+        window.show(box)
+        formats = window.ui.formatList
+        formats.setCurrentRow(next(row for row in range(formats.count())
+                                   if "CSV" in formats.item(row).text()))
+        window.ui.exportBtn.click()
+
+        assert warnings_shown == ["CSV export saves the data of a plot, and there is no plot "
+                                  "here. Choose an image format instead."]
+    finally:
+        release_export_window(view)
+        view.close()
+        shiboken6.delete(view)
+
+
 def test_showing_a_tool_does_not_take_the_screen(loaded_viewer):
     """Every tool is placed on screen at its first show (`keep_on_screen`)."""
     from pyql3.gui.tools.statistics import StatisticsDialog

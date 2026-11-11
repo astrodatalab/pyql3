@@ -274,7 +274,7 @@ def test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs(
 def test_a_save_dialog_is_deleted_once_the_file_is_saved(loaded_viewer, qt_save_dialogs,
                                                           tmp_path):
     """The save dialog goes when the user has saved, not when the plot closes, and the Export
-    window stays open for the next export (`BUGS.md` R97)."""
+    window closes with it but is kept for the next export (`BUGS.md` R97)."""
     dialog = DepthPlotDialog(image_viewer=loaded_viewer, initial_center=(20, 20))
     window = _open_export_window(dialog, "button")
     save_dialog = _export_as(window, "CSV")
@@ -285,7 +285,7 @@ def test_a_save_dialog_is_deleted_once_the_file_is_saved(loaded_viewer, qt_save_
 
     assert target.exists()
     assert not shiboken6.isValid(save_dialog), "the save dialog was kept after the save"
-    assert shiboken6.isValid(window) and window.isVisible()
+    assert shiboken6.isValid(window) and not window.isVisible()
     dialog.close()
 
 

@@ -15,13 +15,17 @@ still open, so the collector never destroys either. A tool calls
 image viewer call these functions themselves.
 """
 import shiboken6
+from PySide6.QtWidgets import QMessageBox
+from pyqtgraph.exporters import CSVExporter
+from pyqtgraph.graphicsItems.PlotItem import PlotItem
 from pyqtgraph.GraphicsScene.exportDialog import ExportDialog
 
 from pyql3.gui.screens import screen_of
 
 
 class ExportWindow(ExportDialog):
-    """pyqtgraph's Export window, keeping the save dialogs its exporters open."""
+    """pyqtgraph's Export window, keeping the save dialogs its exporters open. It closes once a
+    file has been saved, where pyqtgraph's stays open."""
 
     def __init__(self, scene):
         super().__init__(scene)
@@ -53,14 +57,45 @@ class ExportWindow(ExportDialog):
                 formats.takeItem(row)
 
     def exportClicked(self):
-        super().exportClicked()
-        dialog = getattr(self.currentExporter, 'fileDialog', None)
+        """Open the save dialog for the chosen format, and write the file through `_write`."""
+        exporter = self.currentExporter
+        if isinstance(exporter, CSVExporter) and not isinstance(exporter.item, PlotItem):
+            # pyqtgraph raises "Must have a PlotItem selected for CSV export." here
+            if any(isinstance(item, PlotItem) for item in self.scene.items()):
+                message = ('CSV export saves the data of a plot. Under "Item to export", '
+                           'select "Plot".')
+            else:
+                message = ("CSV export saves the data of a plot, and there is no plot here. "
+                           "Choose an image format instead.")
+            QMessageBox.warning(self, "Export", message)
+            return
+        try:
+            super().exportClicked()
+        except Exception as exc:
+            # pyqtgraph raises from this slot, which prints a traceback the user never sees
+            QMessageBox.warning(self, "Export", f"Could not export: {exc}")
+            return
+        dialog = getattr(exporter, 'fileDialog', None)
         if dialog is None or any(dialog is kept for kept in self.save_dialogs):
             return
         # Saved or cancelled, it is not shown again: the next export opens a new one
         dialog.finished.connect(dialog.deleteLater)
+        # pyqtgraph writes the file from the dialog's `fileSelected`; `_write` does it instead,
+        # so that it knows whether the file was written
+        dialog.fileSelected.disconnect(exporter.fileSaveFinished)
+        dialog.fileSelected.connect(lambda name: self._write(exporter, name))
         self.save_dialogs = [kept for kept in self.save_dialogs if shiboken6.isValid(kept)]
         self.save_dialogs.append(dialog)
+
+    def _write(self, exporter, name):
+        """Write the file the user chose. Close this window when that worked: left open, it
+        looked as if nothing had happened. Say why when it did not, and stay open."""
+        try:
+            exporter.fileSaveFinished(name)
+        except Exception as exc:
+            QMessageBox.warning(self, "Export", f"Could not export to {name}:\n{exc}")
+            return
+        self.close()
 
     def release(self):
         """Delete every save dialog still open, then this window."""
