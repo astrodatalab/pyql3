@@ -1,4 +1,4 @@
-"""pyqtgraph's Export window for a plot, deleted with the plot (`BUGS.md` R97).
+"""pyqtgraph's Export window for a plot or image, deleted with it (`BUGS.md` R97).
 
 pyqtgraph's Export window (`ExportDialog`) and the save dialog each of its exporters opens have no
 Qt parent, so Python owns them, and pyqtgraph holds them only in Python attributes: the window as
@@ -10,7 +10,9 @@ window still on screen is closed by its destructor from inside the collection.
 
 `ExportWindow` keeps the save dialogs its exporters open and lets each delete itself once the
 user has saved or cancelled. `release_export_window()` deletes the window and any save dialog
-still open, so the collector never destroys either.
+still open, so the collector never destroys either. A tool calls
+`BaseToolDialog.attach_export_window()`, whose `tear_down()` releases it; Display Peak Fit and the
+image viewer call these functions themselves.
 """
 import shiboken6
 from pyqtgraph.GraphicsScene.exportDialog import ExportDialog
@@ -44,23 +46,24 @@ class ExportWindow(ExportDialog):
             shiboken6.delete(self)
 
 
-def attach_export_window(plot_widget):
-    """Give `plot_widget`'s scene an `ExportWindow`, before pyqtgraph makes one of its own.
+def attach_export_window(view):
+    """Give the scene of `view`, a pyqtgraph `GraphicsView` such as a `PlotWidget`, an
+    `ExportWindow` before pyqtgraph makes one of its own.
 
-    The plot's right-click menu has pyqtgraph's own Export... entry, which builds a plain
+    Every pyqtgraph view has pyqtgraph's Export... in its right-click menu, which builds a plain
     `ExportDialog` only when the scene has none (`GraphicsScene.showExportDialog`). Made here,
-    with the plot, the window is the one both that entry and an Export... button show. It takes
+    with the view, the window is the one both that entry and an Export... button show. It takes
     0.4 ms to build.
     """
-    window = ExportWindow(plot_widget.scene())
-    plot_widget.scene().exportDialog = window
+    window = ExportWindow(view.scene())
+    view.scene().exportDialog = window
     return window
 
 
-def release_export_window(plot_widget):
-    """Delete the Export window of `plot_widget` and its open save dialogs. Call it when the
-    plot's dialog is torn down."""
-    scene = plot_widget.scene()
+def release_export_window(view):
+    """Delete the Export window of `view` and its open save dialogs. Call it when the window
+    showing the view is torn down."""
+    scene = view.scene()
     window = getattr(scene, 'exportDialog', None)
     scene.exportDialog = None
     if isinstance(window, ExportWindow):

@@ -13,7 +13,6 @@ from pyql3.core.spectral_photometry import (
     annulus_spectrum,
     subtract_background,
 )
-from pyql3.gui.plot_export import attach_export_window, release_export_window
 from pyql3.gui.tools.base_tool import BaseToolDialog, as_center
 
 #: Opening aperture radius, in pixels.
@@ -187,7 +186,7 @@ class DepthPlotDialog(BaseToolDialog):
         
         self.layout.addWidget(self.plot_widget, stretch=1)
         # Shown by Export... and by the plot's right-click Export...; deleted in tear_down()
-        attach_export_window(self.plot_widget)
+        self.attach_export_window(self.plot_widget)
 
         # Top *right*: a spectrum is read left to right, and at (10, 10) the box covered the
         # first few percent of every curve -- the Source trace ran behind it in every state.
@@ -1137,8 +1136,6 @@ class DepthPlotDialog(BaseToolDialog):
         self.clear_line_overlays()
         self.remove_bg_roi()
         self.remove_annulus_rings()
-        # Before super(), whose gc.collect() must not be the one to destroy them (BUGS.md R97)
-        release_export_window(self.plot_widget)
         super().tear_down()
 
     def get_data_dir(self):

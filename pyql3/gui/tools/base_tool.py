@@ -5,6 +5,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 
 from pyql3.core import coords
+from pyql3.gui import plot_export
 from pyql3.gui.scene_items import delete_items, release_scene_references
 
 
@@ -59,6 +60,8 @@ class BaseToolDialog(QDialog):
         self._retired_rois = []
         #: Set by `tear_down`, which runs twice on a Close and must do its work once.
         self._torn_down = False
+        #: The tool's plots, whose Export windows `tear_down` deletes. See `attach_export_window`.
+        self._export_views = []
 
         self.layout = QVBoxLayout(self)
         self.layout.setContentsMargins(10, 10, 10, 10)
@@ -188,6 +191,15 @@ class BaseToolDialog(QDialog):
             self.retire_roi(self.roi)
             self.roi = None
 
+    def attach_export_window(self, view):
+        """Give `view`, a plot this tool shows, an Export window that `tear_down` deletes.
+
+        Call it where the plot is built. pyqtgraph's own window has no Qt parent, and the garbage
+        collector destroyed it, even while it was on screen (`plot_export`, `BUGS.md` R97).
+        """
+        plot_export.attach_export_window(view)
+        self._export_views.append(view)
+
     def retire_roi(self, roi):
         """Take `roi` off the viewer and keep it until `_drop_retired_rois` deletes it.
 
@@ -257,6 +269,10 @@ class BaseToolDialog(QDialog):
         self._disconnect_viewer_signals()
         self.disable_draw_mode()
         self.remove_roi_from_viewer()
+        # Before the collection below, which must not be the one to destroy them (BUGS.md R97)
+        for view in self._export_views:
+            plot_export.release_export_window(view)
+        self._export_views = []
         self._drop_retired_rois()
 
     def _disconnect_viewer_signals(self):

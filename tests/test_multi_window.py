@@ -290,6 +290,50 @@ def show_peak_fit_display(win):
     return peak_fit.disp_dialog
 
 
+def _export_windows(widget):
+    """The Export window of each pyqtgraph view inside `widget` (`plot_export`, `BUGS.md` R97)."""
+    import pyqtgraph as pg
+
+    return [view.scene().exportDialog for view in widget.findChildren(pg.GraphicsView)]
+
+
+@pytest.mark.parametrize("closed_by", ["its own window", "Peak Fit"])
+def test_closing_display_peak_fit_deletes_its_export_windows(manager, sample_3d_fits, closed_by):
+    """Each of the three images has pyqtgraph's right-click Export..., whose window the garbage
+    collector destroyed once nothing held it, even while it was on screen (`BUGS.md` R97)."""
+    import shiboken6
+    from pyql3.gui.plot_export import ExportWindow
+
+    win = MainWindow()
+    win.load_fits(sample_3d_fits)
+    display = show_peak_fit_display(win)
+    windows = _export_windows(display)
+    assert len(windows) == 3 and all(isinstance(w, ExportWindow) for w in windows), windows
+
+    if closed_by == "its own window":
+        display.close()
+    else:
+        win._gauss_dialog.close()
+
+    assert not any(shiboken6.isValid(w) for w in windows), "an Export window outlived its plot"
+
+
+def test_closing_a_window_deletes_the_export_windows_of_its_image(manager, sample_3d_fits):
+    """The image, its colour bar and the channel plot under it each have pyqtgraph's right-click
+    Export... (`BUGS.md` R97)."""
+    import shiboken6
+    from pyql3.gui.plot_export import ExportWindow
+
+    win = MainWindow()
+    win.load_fits(sample_3d_fits)
+    windows = _export_windows(win.image_viewer)
+    assert len(windows) == 3 and all(isinstance(w, ExportWindow) for w in windows), windows
+
+    win.close()
+
+    assert not any(shiboken6.isValid(w) for w in windows), "an Export window outlived its image"
+
+
 def test_closing_peak_fit_closes_its_display_window(manager, sample_3d_fits, qapp):
     """Qt does not hide a child window with its parent, so Display Peak Fit stayed on screen.
 

@@ -607,6 +607,7 @@ class MainWindow(QMainWindow):
         self.poller.stop_polling()
         self.close_tool_dialogs()
         self.fits_reader.close()
+        self.image_viewer.release_export_windows()
         self.image_viewer.release_data()
         get_window_manager().unregister(self)
         super().closeEvent(event)

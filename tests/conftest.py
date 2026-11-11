@@ -67,6 +67,10 @@ def destroy_leftover_windows(qapp):
     # rather than an exception.
     for widget in leftovers:
         if shiboken6.isValid(widget):
+            # A viewer built on its own has no MainWindow.closeEvent to delete its Export
+            # windows, which would otherwise be left to the collector (BUGS.md R97)
+            if isinstance(widget, ImageViewer):
+                widget.release_export_windows()
             shiboken6.delete(widget)
     qapp.processEvents()
 

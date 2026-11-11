@@ -6601,7 +6601,7 @@ painted. From source, the splash appears 111–112 ms after the interpreter star
 
 ## R97. Every Export from the Plot Window left two windows for the garbage collector to destroy, one possibly still on screen
 
-- **Status:** ✅ FIXED for the Depth Plot — `pyql3/gui/plot_export.py` (`ExportWindow`, `attach_export_window`, `release_export_window`), `pyql3/gui/tools/depth_plot.py` (`__init__`, `open_export_dialog`, `tear_down`), covered by `tests/test_depth_plot.py::test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs` (the Export... button and the plot's right-click Export...) and `::test_a_save_dialog_is_deleted_once_the_file_is_saved`. Not fixed for the other plots (see the end of this entry). Added with it, to learn more from the next crash: `pyql3/services/crash_log.py` (`tests/test_crash_log.py`) and the version in the bundle's `Info.plist` (`QuickLook3.spec`).
+- **Status:** ✅ FIXED — `pyql3/gui/plot_export.py` (`ExportWindow`, `attach_export_window`, `release_export_window`), `pyql3/gui/tools/base_tool.py` (`attach_export_window`, `tear_down`), `pyql3/gui/tools/depth_plot.py` (`__init__`, `open_export_dialog`), `cuts.py` and `strehl.py` (`__init__`), `fitting.py` (`DisplayPeakFitDialog.__init__`, `.done`), `pyql3/gui/viewers/image_viewer.py` (`__init__`, `release_export_windows`), `pyql3/gui/main_window.py` (`closeEvent`), covered by `tests/test_depth_plot.py::test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs` (the Export... button and the plot's right-click Export...), `::test_a_save_dialog_is_deleted_once_the_file_is_saved`, `tests/test_menu_actions.py::test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes` (every tool), `tests/test_multi_window.py::test_closing_display_peak_fit_deletes_its_export_windows` and `::test_closing_a_window_deletes_the_export_windows_of_its_image`. The Depth Plot was fixed first, in 7d39f03; the other plots after it. Added with it, to learn more from the next crash: `pyql3/services/crash_log.py` (`tests/test_crash_log.py`) and the version in the bundle's `Info.plist` (`QuickLook3.spec`).
 - **Severity:** high if it is the reported crash, which is not established
 - **Files:** `pyql3/gui/tools/depth_plot.py` (`open_export_dialog`); pyqtgraph 0.14.0 `GraphicsScene/exportDialog.py`, `exporters/Exporter.py` (`fileSaveDialog`)
 - **Related:** M31 and R89, the same kind of collection with retired ROIs. Reported by a user, 2026-11-10.
@@ -6662,10 +6662,16 @@ Python traceback of a crash. `QuickLook3.spec` sets `CFBundleShortVersionString`
 (`3.1.1`) and `CFBundleVersion` to the full setuptools_scm version. `docs/index.md` asks for the
 crash report and the log.
 
-### Not fixed
-The Cuts, Strehl and Peak Fit plots and the image viewer have pyqtgraph's right-click Export...
-with the same lifetime. Each needs `attach_export_window()` where its plot is built and
-`release_export_window()` in its teardown.
+### The other plots
+The Cuts, Strehl and Display Peak Fit plots and the image viewer had the same windows behind
+pyqtgraph's right-click Export.... Each view now gets an `ExportWindow` when it is built.
+`BaseToolDialog.attach_export_window()` records a tool's views, and `tear_down()` deletes their
+windows before its `gc.collect()`; the Depth Plot uses it too. Display Peak Fit, a plain `QDialog`,
+deletes its three in `done()`, which Close, Escape and Peak Fit's teardown all reach; it is never
+shown again, since each Display Peak Fit builds a new one. The image viewer has three views with the
+menu (the image, the colour bar, which is hidden until it is turned on, and the channel plot under
+the image); `MainWindow.closeEvent` calls `ImageViewer.release_export_windows()`. The test sweeper
+(`tests/conftest.py::destroy_leftover_windows`) calls it too, for viewers built without a window.
 
 ## R65–R80, R84, R86–R88, R90–R95. Minor items
 

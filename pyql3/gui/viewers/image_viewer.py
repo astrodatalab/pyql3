@@ -13,7 +13,7 @@ from pyql3.core.header_info import (UNKNOWN_UNIT, build_wcs, data_keywords, data
                                     default_axes, has_world_axes, header_value_scale,
                                     in_microns, spectral_axis, spectral_unit, stated_unit,
                                     total_dn_multiplier, unit_name, world_axis_label)
-from pyql3.gui import colormaps
+from pyql3.gui import colormaps, plot_export
 
 def _finite(*values):
     """True when every value is a real number worth putting in a coordinate readout.
@@ -123,6 +123,12 @@ class ImageViewer(QWidget):
         self.imv.ui.roiPlot.setMinimumHeight(65)
         self.imv.ui.roiPlot.setMaximumHeight(85)
         self.layout.addWidget(self.imv, stretch=1)
+        # The image, the colour bar and the channel plot each have pyqtgraph's right-click
+        # Export...; `release_export_windows` deletes their windows (BUGS.md R97)
+        self._export_views = [self.imv.ui.graphicsView, self.imv.ui.histogram,
+                              self.imv.ui.roiPlot]
+        for view in self._export_views:
+            plot_export.attach_export_window(view)
         
         # Add region for highlighting stacked Z slices in the timeline
         self.z_range_region = pg.LinearRegionItem([0, 1], brush=(255, 255, 0, 120), pen=pg.mkPen((255, 255, 0, 200), width=3))
@@ -1473,6 +1479,13 @@ class ImageViewer(QWidget):
             self._announce_plane()
         except ValueError:
             pass
+
+    def release_export_windows(self):
+        """Delete the Export windows of the image's views, and their open save dialogs. Called
+        when the window closes: they have no Qt parent, and left alone the garbage collector
+        destroyed them, even while they were on screen (`plot_export`, `BUGS.md` R97)."""
+        for view in self._export_views:
+            plot_export.release_export_window(view)
 
     def release_data(self):
         """Let go of the cube. Called when the window closes.

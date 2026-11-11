@@ -315,6 +315,33 @@ def test_close_still_hides_every_tool(qapp, loaded_viewer, name):
     assert _items_left_by(loaded_viewer, before) == []
 
 
+#: Tools that show a pyqtgraph plot of their own.
+WITH_PLOTS = {"depth_plot", "hcut", "vcut", "dcut", "strehl"}
+
+
+@pytest.mark.parametrize("name", TOOL_IDS)
+def test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes(qapp, loaded_viewer,
+                                                                      name):
+    """R97: pyqtgraph's right-click Export... on a plot builds an Export window with no Qt
+    parent, which the garbage collector later destroyed, even while it was on screen. Every
+    plot a tool shows gets a `plot_export.ExportWindow`, which the menu entry uses instead, and
+    closing the tool deletes it."""
+    import pyqtgraph as pg
+    import shiboken6
+    from pyql3.gui.plot_export import ExportWindow
+
+    dialog, _ = _show_tool(name, loaded_viewer, qapp)
+    views = dialog.findChildren(pg.GraphicsView)
+    assert bool(views) == (name in WITH_PLOTS), "WITH_PLOTS no longer names the tools with plots"
+    windows = [view.scene().exportDialog for view in views]
+    assert all(isinstance(window, ExportWindow) for window in windows), windows
+
+    dialog.close()
+
+    assert not any(shiboken6.isValid(window) for window in windows), \
+        "an Export window outlived its tool"
+
+
 @pytest.mark.parametrize("name", TOOL_IDS)
 def test_tear_down_twice_is_harmless(qapp, loaded_viewer, name):
     """A Close runs the teardown twice (closeEvent, then QDialog.closeEvent's own reject()), so

@@ -571,10 +571,15 @@ ten-window measurement, and leaves the Python wrapper (and so the cube) alive.
 (`BUGS.md` R97). pyqtgraph keeps them only in Python attributes (`scene.exportDialog`,
 `exporter.fileDialog`), so once their plot's dialog has been deleted the garbage collector
 destroys them, an Export window still on screen included: the kind of collection that crashed in
-M31 and R89. A tool gives its plot an `ExportWindow` with `plot_export.attach_export_window()` when
-it builds the plot, which the plot's own right-click Export... then uses too, and deletes it with
-`release_export_window()` in `tear_down()`, before `super().tear_down()` collects. The Depth Plot
-does. The Cuts, Strehl and Peak Fit plots, and the image's right-click Export..., do not yet.
+M31 and R89. Every pyqtgraph view (a `PlotWidget`, or one of `pg.ImageView`'s views) therefore
+gets a `plot_export.ExportWindow` when it is built, which the view's own right-click Export... then
+uses too, and the window showing the view deletes it before anything collects. A tool calls
+`BaseToolDialog.attach_export_window(view)`, and `BaseToolDialog.tear_down()` deletes the windows
+before its `gc.collect()`. Display Peak Fit releases its three in `done()`, and the image viewer
+its three (image, colour bar, channel plot) in `release_export_windows()`, which
+`MainWindow.closeEvent` calls. **A new tool with a plot must call `attach_export_window`**:
+`tests/test_menu_actions.py::test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes`
+checks every tool, and its `WITH_PLOTS` names the tools that have one.
 
 ## UI design
 

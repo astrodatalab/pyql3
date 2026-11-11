@@ -39,6 +39,7 @@ class StrehlDialog(BaseToolDialog):
         
         # Plot widget for profiles
         self.plot_widget = pg.PlotWidget(title="Radial Profile (Normalized)")
+        self.attach_export_window(self.plot_widget)     # its right-click Export... (BUGS.md R97)
         # calculate_strehl divides both profiles by their peak, so they have no data unit
         self.plot_widget.setLabel('left', 'Intensity / Peak')
         self.plot_widget.setLabel('bottom', 'Radius (arcsec)')

@@ -3,6 +3,7 @@ from scipy.optimize import curve_fit
 from PySide6.QtWidgets import QGridLayout, QLabel, QComboBox, QPushButton, QSpinBox, QVBoxLayout, QDialog, QHBoxLayout
 import pyqtgraph as pg
 from pyql3.core import coords
+from pyql3.gui import plot_export
 from pyql3.gui.tools.base_tool import BaseToolDialog, as_center
 
 def gaussian_2d(xy, amplitude, xo, yo, wx, wy, theta, offset):
@@ -61,6 +62,7 @@ class DisplayPeakFitDialog(QDialog):
 
         layout = QHBoxLayout(self)
         self.images = {}
+        self.plots = []
         first = None
         panels = [("data", "Data", raw_data, shared, "viridis"),
                   ("model", "Model", fit_data, shared, "viridis"),
@@ -68,6 +70,8 @@ class DisplayPeakFitDialog(QDialog):
                    "CET-D1")]
         for key, title, values, levels, cmap_name in panels:
             plot = pg.PlotWidget(title=title)
+            plot_export.attach_export_window(plot)    # its right-click Export...; see done()
+            self.plots.append(plot)
             plot.setAspectLocked(True)
             plot.setLabel('bottom', "X (pixel)")
             plot.setLabel('left', "Y (pixel)")
@@ -84,6 +88,16 @@ class DisplayPeakFitDialog(QDialog):
                 plot.setYLink(first)
             layout.addWidget(plot)
             self.images[key] = item
+
+    def done(self, result):
+        """Close, deleting the plots' Export windows (`plot_export`, `BUGS.md` R97).
+
+        Close, Escape and Peak Fit's teardown all end here. The window is not shown again:
+        Display Peak Fit builds a new one each time.
+        """
+        for plot in self.plots:
+            plot_export.release_export_window(plot)
+        super().done(result)
 
 
 class GaussianFitDialog(BaseToolDialog):

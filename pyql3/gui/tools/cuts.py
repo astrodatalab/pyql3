@@ -34,6 +34,7 @@ class CutPlotDialog(BaseToolDialog):
         main_layout.addLayout(controls_layout)
         
         self.plot_widget = pg.PlotWidget(title=f"{title} Profile", background='w')
+        self.attach_export_window(self.plot_widget)     # its right-click Export... (BUGS.md R97)
         self._set_intensity_label()
         self.plot_widget.setLabel('bottom', 'Position')
         
