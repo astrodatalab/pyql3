@@ -1,0 +1,70 @@
+"""pyqtgraph's Export window for a plot, deleted with the plot (`BUGS.md` R97).
+
+pyqtgraph's Export window (`ExportDialog`) and the save dialog each of its exporters opens have no
+Qt parent, so Python owns them, and pyqtgraph holds them only in Python attributes: the window as
+the scene's `exportDialog`, a save dialog as its exporter's `fileDialog`. Nothing deleted them.
+They stayed alive, hidden or still on screen, until the plot's dialog had been deleted and the
+garbage collector freed the reference cycles they were left in; the collector then ran their C++
+destructors. That is the kind of collection that crashed in `BUGS.md` M31 and R89, and an Export
+window still on screen is closed by its destructor from inside the collection.
+
+`ExportWindow` keeps the save dialogs its exporters open and lets each delete itself once the
+user has saved or cancelled. `release_export_window()` deletes the window and any save dialog
+still open, so the collector never destroys either.
+"""
+import shiboken6
+from pyqtgraph.GraphicsScene.exportDialog import ExportDialog
+
+
+class ExportWindow(ExportDialog):
+    """pyqtgraph's Export window, keeping the save dialogs its exporters open."""
+
+    def __init__(self, scene):
+        super().__init__(scene)
+        self.save_dialogs = []
+
+    def exportClicked(self):
+        super().exportClicked()
+        dialog = getattr(self.currentExporter, 'fileDialog', None)
+        if dialog is None or any(dialog is kept for kept in self.save_dialogs):
+            return
+        # Saved or cancelled, it is not shown again: the next export opens a new one
+        dialog.finished.connect(dialog.deleteLater)
+        self.save_dialogs = [kept for kept in self.save_dialogs if shiboken6.isValid(kept)]
+        self.save_dialogs.append(dialog)
+
+    def release(self):
+        """Delete every save dialog still open, then this window."""
+        for dialog in self.save_dialogs:
+            if shiboken6.isValid(dialog):
+                shiboken6.delete(dialog)
+        self.save_dialogs = []
+        if shiboken6.isValid(self):
+            self.close()        # pyqtgraph's close also hides the outline it drew on the plot
+            shiboken6.delete(self)
+
+
+def attach_export_window(plot_widget):
+    """Give `plot_widget`'s scene an `ExportWindow`, before pyqtgraph makes one of its own.
+
+    The plot's right-click menu has pyqtgraph's own Export... entry, which builds a plain
+    `ExportDialog` only when the scene has none (`GraphicsScene.showExportDialog`). Made here,
+    with the plot, the window is the one both that entry and an Export... button show. It takes
+    0.4 ms to build.
+    """
+    window = ExportWindow(plot_widget.scene())
+    plot_widget.scene().exportDialog = window
+    return window
+
+
+def release_export_window(plot_widget):
+    """Delete the Export window of `plot_widget` and its open save dialogs. Call it when the
+    plot's dialog is torn down."""
+    scene = plot_widget.scene()
+    window = getattr(scene, 'exportDialog', None)
+    scene.exportDialog = None
+    if isinstance(window, ExportWindow):
+        window.release()
+    elif window is not None and shiboken6.isValid(window):
+        window.close()
+        shiboken6.delete(window)

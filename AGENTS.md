@@ -567,6 +567,15 @@ updates. Leave them.
 `deleteLater()` is not a substitute: it frees under half the widgets, saved 11 MB of 193 in a
 ten-window measurement, and leaves the Python wrapper (and so the cube) alive.
 
+**pyqtgraph's Export window and its save dialogs have no Qt parent, so Python owns them**
+(`BUGS.md` R97). pyqtgraph keeps them only in Python attributes (`scene.exportDialog`,
+`exporter.fileDialog`), so once their plot's dialog has been deleted the garbage collector
+destroys them, an Export window still on screen included: the kind of collection that crashed in
+M31 and R89. A tool gives its plot an `ExportWindow` with `plot_export.attach_export_window()` when
+it builds the plot, which the plot's own right-click Export... then uses too, and deletes it with
+`release_export_window()` in `tear_down()`, before `super().tear_down()` collects. The Depth Plot
+does. The Cuts, Strehl and Peak Fit plots, and the image's right-click Export..., do not yet.
+
 ## UI design
 
 The original IDL interface was highly utilitarian, with specific controls ("Set", "Fix",

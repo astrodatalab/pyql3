@@ -56,6 +56,15 @@ Download the standalone compiled application for your operating system below. No
     message when it is started from a shell. See the
     [Command Line Guide](cli.md#launching-like-ds9-the-quicklook3-command) for details.
 
+!!! note "If QuickLook 3 quits unexpectedly"
+    Please [open an issue](https://github.com/astrodatalab/pyql3/issues) and attach two files:
+
+    1. **The crash report.** On macOS, click **Report...** in the "QuickLook3 quit unexpectedly"
+       dialog and copy all of the text, or attach the newest `QuickLook3-*.ips` file in
+       `~/Library/Logs/DiagnosticReports`.
+    2. **`~/.pyql3/crash.log`** (`%USERPROFILE%\.pyql3\crash.log` on Windows). QuickLook 3
+       appends to it the Python traceback of each crash, which says what the program was doing.
+
 ---
 
 ## ✨ Key Features

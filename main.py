@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from pyql3 import get_resource_path
 from pyql3.gui.file_open import FileOpenHandler
 from pyql3.gui.window_manager import get_window_manager
+from pyql3.services.crash_log import enable_crash_log
 from pyql3.services.poller import is_fits_path
 # MainWindow is imported inside main(), after the splash screen is shown: that import (astropy,
 # pyqtgraph and the viewer) is most of the launch time. Keep slow imports out of this list.
@@ -53,6 +54,9 @@ def main():
 
     if args.install_cli:
         sys.exit(install_cli())
+
+    # A crash inside Qt leaves no Python traceback, and the bundle has no terminal (BUGS.md R97)
+    enable_crash_log()
 
     app = QApplication(sys.argv)
     app.setApplicationName("QuickLook3")

@@ -1,5 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
+import re
+
 from PyInstaller.utils.hooks import collect_all
+
+import pyql3
+
+# The version macOS shows in a crash report. Without it the report read "Version: 0.0.0 (???)"
+# and did not say which release had crashed (BUGS.md R97). CFBundleShortVersionString is meant
+# to be numbers only, so it gets the release ("3.1.1") and CFBundleVersion the full
+# setuptools_scm version, which tells a development build from a release.
+release = re.match(r"\d+(\.\d+){0,2}", pyql3.__version__)
+release = release.group(0) if release else "0.0.0"
 
 datas = [
     ('pyql3/icon.png', 'pyql3'),
@@ -71,7 +82,9 @@ app = BUNDLE(
     # gets CFBundleIdentifier = 'QuickLook3', which macOS accepts but which makes
     # `open -b`, LaunchServices registration, and per-app settings unreliable.
     bundle_identifier='edu.ucla.astro.pyql3',
+    version=release,
     info_plist={
+        'CFBundleVersion': pyql3.__version__,
         # Registers QuickLook3 as an opener for FITS files, which is what puts it in
         # Finder's "Open With" menu and allows a double-click to launch it with the file.
         # LaunchServices matches only the final extension component, so `.fits.gz` cannot

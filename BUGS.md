@@ -6599,6 +6599,74 @@ pytest's `Skipped` is a `BaseException` that PyInstaller does not catch.
 painted. From source, the splash appears 111–112 ms after the interpreter starts, instead of
 411–439 ms; the event loop is reached at the same time as before (1.60–1.62 s, offscreen).
 
+## R97. Every Export from the Plot Window left two windows for the garbage collector to destroy, one possibly still on screen
+
+- **Status:** ✅ FIXED for the Depth Plot — `pyql3/gui/plot_export.py` (`ExportWindow`, `attach_export_window`, `release_export_window`), `pyql3/gui/tools/depth_plot.py` (`__init__`, `open_export_dialog`, `tear_down`), covered by `tests/test_depth_plot.py::test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs` (the Export... button and the plot's right-click Export...) and `::test_a_save_dialog_is_deleted_once_the_file_is_saved`. Not fixed for the other plots (see the end of this entry). Added with it, to learn more from the next crash: `pyql3/services/crash_log.py` (`tests/test_crash_log.py`) and the version in the bundle's `Info.plist` (`QuickLook3.spec`).
+- **Severity:** high if it is the reported crash, which is not established
+- **Files:** `pyql3/gui/tools/depth_plot.py` (`open_export_dialog`); pyqtgraph 0.14.0 `GraphicsScene/exportDialog.py`, `exporters/Exporter.py` (`fileSaveDialog`)
+- **Related:** M31 and R89, the same kind of collection with retired ROIs. Reported by a user, 2026-11-10.
+
+### Report
+A user on macOS 26.4 (Mac17,9) reported QuickLook 3 quitting when they pressed the Plot Window's
+Export..., and also on Plot ➔ Depth Plot..., with many cubes. A save usually worked on the first or
+second attempt after a relaunch. The crash report's header: `EXC_BAD_ACCESS (SIGSEGV)`,
+`KERN_INVALID_ADDRESS at 0x0000000000000003`, on the main thread, 4 s after the user's screenshot of
+the open Plot Window, 1 h 52 min after launch. The backtrace was not sent. The report gave
+`Version: 0.0.0 (???)` because `BUNDLE(...)` set no `version=`.
+
+### Not reproduced
+On macOS 27.2, Depth Plot ➔ Export... ➔ CSV ➔ save ➔ close was run 15 times on the Cocoa platform
+and 10 times offscreen, with the Export window left open or closed and with collections forced
+after nearly every allocation (`gc.set_threshold(10, 1, 1)`). None crashed.
+
+### What was found
+1. pyqtgraph's Export window (`ExportDialog`) is a `QWidget` with no parent, held only as
+   `scene.exportDialog`. Each exporter keeps the save dialog it opens (pyqtgraph's `FileDialog`,
+   Qt's own widgets on macOS rather than the native panel) as `exporter.fileDialog` and connects
+   its `fileSelected` to itself. Nothing deletes either. pyqtgraph leaves the Export window open
+   after a save, and builds a new exporter at every format change, so a save dialog opened before
+   a format change is left behind as well.
+2. In the app, the garbage collector destroys them. Choosing Plot ➔ Depth Plot... again deletes the
+   hidden dialog with `deleteLater()` (`MainWindow._open_tool`), after which its Export window and
+   save dialog are held only by reference cycles. The next collection frees them; in a probe that
+   ran Qt's deferred deletes as the event loop does, one collection freed 2807 objects, including
+   an Export window left on screen. That collection is often the one in
+   `BaseToolDialog._drop_retired_rois`, which every Close of a tool runs. Python owns the windows,
+   so freeing them runs their C++ destructors, and `QWidget::~QWidget` of a window still on screen
+   closes it from inside the collection.
+3. Such a collection can crash. Before the fix, the three new tests failed and left their Export
+   windows and save dialogs on screen, held by their tracebacks; the next test's `gc.collect()`
+   (`_drop_retired_rois`) segfaulted, in each of three runs. lldb: the collector freeing a
+   traceback → `SbkDeallocWrapperCommon` → `QWidget::~QWidget` → `QWindow::close` →
+   `QWidgetPrivate::hide_sys` → `QWindowPrivate::setVisible(false)` → the offscreen platform
+   plugin → `QCursor::pos(const QScreen *)` → `QScreen::handle()`, `EXC_BAD_ACCESS` at `0x478`. On
+   macOS the same close goes through the Cocoa plugin.
+
+Not known: whether the reported crash is this one, and why the `QScreen` pointer was invalid in the
+test process. If it is, the reporter's backtrace will show the collector (`gc_collect`) and a
+wrapper being freed below the crashing frame. The crash on Plot ➔ Depth Plot... fits: that choice
+deletes the previous dialog, and building the new one allocates enough to start a collection.
+
+### Fix
+`DepthPlotDialog` makes a `plot_export.ExportWindow` with its plot and sets it as the scene's
+`exportDialog` (0.4 ms). pyqtgraph's own right-click Export... builds a window only when the scene
+has none, so the button and the menu show the same one. The window keeps each save dialog its
+exporters open and connects the dialog's `finished` to `deleteLater`, so a save dialog is deleted
+once the user saves or cancels. `tear_down()` deletes the window and any save dialog still open,
+before `super().tear_down()` collects. In the probe, closing the plot then left no Export window or
+save dialog, and the next collection freed 123 objects.
+
+For the next report: `main()` calls `crash_log.enable_crash_log()`, which appends to
+`~/.pyql3/crash.log` a line per launch (time, version, process ID) and, through `faulthandler`, the
+Python traceback of a crash. `QuickLook3.spec` sets `CFBundleShortVersionString` to the release
+(`3.1.1`) and `CFBundleVersion` to the full setuptools_scm version. `docs/index.md` asks for the
+crash report and the log.
+
+### Not fixed
+The Cuts, Strehl and Peak Fit plots and the image viewer have pyqtgraph's right-click Export...
+with the same lifetime. Each needs `attach_export_window()` where its plot is built and
+`release_export_window()` in its teardown.
+
 ## R65–R80, R84, R86–R88, R90–R95. Minor items
 
 | # | File | Issue | Fix (proposed) |

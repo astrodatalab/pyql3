@@ -1,7 +1,8 @@
 import pytest
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import Qt
+import shiboken6
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtWidgets import QFileDialog
 from pyql3.core import coords
 from pyql3.gui.viewers.image_viewer import ImageViewer
@@ -208,6 +209,83 @@ def test_depth_plot_export_button(loaded_viewer):
     scene = dialog.plot_widget.scene()
     assert scene.exportDialog is not None, "Export dialog was not created on scene"
     assert scene.exportDialog.isVisible(), "Export dialog is not visible after clicking Export... button"
+    dialog.close()
+
+
+# --------------------------------------------------- the Export window and its save dialogs
+
+
+@pytest.fixture
+def qt_save_dialogs():
+    """Make pyqtgraph's save dialogs Qt's own widgets on every platform, as they are on macOS.
+
+    pyqtgraph opens its save dialog with `show()`, not `exec()`. On Windows that would be the
+    native dialog, a real window nothing in the suite can close (`BUGS.md` M22).
+    """
+    attribute = Qt.ApplicationAttribute.AA_DontUseNativeDialogs
+    before = QCoreApplication.testAttribute(attribute)
+    QCoreApplication.setAttribute(attribute, True)
+    yield
+    QCoreApplication.setAttribute(attribute, before)
+
+
+def _open_export_window(dialog, entry):
+    """Open the Export window the way the user did: the Export... button, or the Export...
+    entry of the plot's right-click menu, which pyqtgraph's scene provides."""
+    if entry == "button":
+        dialog.btn_export.click()
+    else:
+        scene = dialog.plot_widget.scene()
+        scene.contextMenuItem = dialog.plot_widget.plotItem.vb   # the item right-clicked
+        scene.contextMenu[0].trigger()
+    return dialog.plot_widget.scene().exportDialog
+
+
+def _export_as(window, format_name):
+    """Choose `format_name` in the Export window and press Export. Returns the save dialog."""
+    formats = window.ui.formatList
+    row = next(r for r in range(formats.count()) if format_name in formats.item(r).text())
+    formats.setCurrentRow(row)
+    window.ui.exportBtn.click()
+    return window.currentExporter.fileDialog
+
+
+@pytest.mark.parametrize("entry", ["button", "plot menu"])
+def test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs(
+        loaded_viewer, qt_save_dialogs, entry):
+    """`BUGS.md` R97: every Export left the Export window and a save dialog alive, hidden, for
+    the rest of the session. Here the user exports in two formats and closes the plot with
+    both save dialogs still open."""
+    dialog = DepthPlotDialog(image_viewer=loaded_viewer, initial_center=(20, 20))
+    window = _open_export_window(dialog, entry)
+    assert window.isVisible()
+    csv_dialog = _export_as(window, "CSV")
+    svg_dialog = _export_as(window, "SVG")
+    assert csv_dialog is not svg_dialog
+    assert csv_dialog.isVisible() and svg_dialog.isVisible()
+
+    dialog.close()
+
+    assert not shiboken6.isValid(window), "the Export window outlived its plot"
+    assert not shiboken6.isValid(csv_dialog), "a save dialog outlived its plot"
+    assert not shiboken6.isValid(svg_dialog), "a save dialog outlived its plot"
+
+
+def test_a_save_dialog_is_deleted_once_the_file_is_saved(loaded_viewer, qt_save_dialogs,
+                                                          tmp_path):
+    """The save dialog goes when the user has saved, not when the plot closes, and the Export
+    window stays open for the next export (`BUGS.md` R97)."""
+    dialog = DepthPlotDialog(image_viewer=loaded_viewer, initial_center=(20, 20))
+    window = _open_export_window(dialog, "button")
+    save_dialog = _export_as(window, "CSV")
+    target = tmp_path / "spectrum.csv"
+    save_dialog.selectFile(str(target))
+    save_dialog.accept()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    assert target.exists()
+    assert not shiboken6.isValid(save_dialog), "the save dialog was kept after the save"
+    assert shiboken6.isValid(window) and window.isVisible()
     dialog.close()
 
 
