@@ -6601,7 +6601,7 @@ painted. From source, the splash appears 111–112 ms after the interpreter star
 
 ## R97. Every Export from the Plot Window left two windows for the garbage collector to destroy, one possibly still on screen
 
-- **Status:** ✅ FIXED — `pyql3/gui/plot_export.py` (`ExportWindow`, `attach_export_window`, `release_export_window`), `pyql3/gui/tools/base_tool.py` (`attach_export_window`, `tear_down`), `pyql3/gui/tools/depth_plot.py` (`__init__`, `open_export_dialog`), `cuts.py` and `strehl.py` (`__init__`), `fitting.py` (`DisplayPeakFitDialog.__init__`, `.done`), `pyql3/gui/viewers/image_viewer.py` (`__init__`, `release_export_windows`), `pyql3/gui/main_window.py` (`closeEvent`), covered by `tests/test_depth_plot.py::test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs` (the Export... button and the plot's right-click Export...), `::test_a_save_dialog_is_deleted_once_the_file_is_saved`, `tests/test_menu_actions.py::test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes` (every tool), `tests/test_multi_window.py::test_closing_display_peak_fit_deletes_its_export_windows` and `::test_closing_a_window_deletes_the_export_windows_of_its_image`. The Depth Plot was fixed first, in 7d39f03; the other plots after it. Added with it, to learn more from the next crash: `pyql3/services/crash_log.py` (`tests/test_crash_log.py`) and the version in the bundle's `Info.plist` (`QuickLook3.spec`).
+- **Status:** ✅ FIXED — `pyql3/gui/plot_export.py` (`ExportWindow`, `attach_export_window`, `release_export_window`), `pyql3/gui/tools/base_tool.py` (`attach_export_window`, `tear_down`), `pyql3/gui/tools/depth_plot.py` (`__init__`, `open_export_dialog`), `cuts.py` and `strehl.py` (`__init__`), `fitting.py` (`DisplayPeakFitDialog.__init__`, `.done`), `pyql3/gui/viewers/image_viewer.py` (`__init__`, `release_export_windows`), `pyql3/gui/main_window.py` (`closeEvent`), `pyql3/gui/screens.py` (`screen_of`, used by `keep_on_screen` and `ExportWindow.show`, so that nothing calls `QWidget.screen()`; `tests/test_plot_export.py`), covered by `tests/test_depth_plot.py::test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs` (the Export... button and the plot's right-click Export...), `::test_a_save_dialog_is_deleted_once_the_file_is_saved`, `tests/test_menu_actions.py::test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes` (every tool), `tests/test_multi_window.py::test_closing_display_peak_fit_deletes_its_export_windows` and `::test_closing_a_window_deletes_the_export_windows_of_its_image`. The Depth Plot was fixed first, in 7d39f03; the other plots after it. Added with it, to learn more from the next crash: `pyql3/services/crash_log.py` (`tests/test_crash_log.py`) and the version in the bundle's `Info.plist` (`QuickLook3.spec`).
 - **Severity:** high if it is the reported crash, which is not established
 - **Files:** `pyql3/gui/tools/depth_plot.py` (`open_export_dialog`); pyqtgraph 0.14.0 `GraphicsScene/exportDialog.py`, `exporters/Exporter.py` (`fileSaveDialog`)
 - **Related:** M31 and R89, the same kind of collection with retired ROIs. Reported by a user, 2026-11-10.
@@ -6642,10 +6642,39 @@ after nearly every allocation (`gc.set_threshold(10, 1, 1)`). None crashed.
    plugin → `QCursor::pos(const QScreen *)` → `QScreen::handle()`, `EXC_BAD_ACCESS` at `0x478`. On
    macOS the same close goes through the Cocoa plugin.
 
-Not known: whether the reported crash is this one, and why the `QScreen` pointer was invalid in the
-test process. If it is, the reporter's backtrace will show the collector (`gc_collect`) and a
-wrapper being freed below the crashing frame. The crash on Plot ➔ Depth Plot... fits: that choice
-deletes the previous dialog, and building the new one allocates enough to start a collection.
+### Root cause of that crash: the collector deletes the application's `QScreen`
+Found in a second check (2026-11-10), and reproduced on the Cocoa platform as well as offscreen.
+
+`QWidget.screen()` in PySide6 6.7.3 makes the wrapper of the `QScreen` it returns a child of the
+widget's wrapper (`shiboken6.dump` of the screen shows `parent: <ExportDialog ...>`); the parent is
+whichever widget asked last. `style()`, `window()`, `parentWidget()`, a graphics item's `scene()`
+and the static `QGuiApplication` functions do not do this. pyqtgraph's `ExportDialog.show()` calls
+`self.screen()` the first time it is shown, and `base_tool.keep_on_screen()` called
+`window.screen()` at every tool's first show.
+
+When the collector frees a Python-owned widget that is the screen wrapper's parent, it can free the
+screen's wrapper as well, and by then that wrapper owns the C++ object. lldb, with a breakpoint on
+the destructor: `gc_collect_main` → `SbkDeallocWrapperCommon` → `QScreen::~QScreen()`. Nothing
+fails at that moment. The next code to use the screen reads freed memory: `QMenu::~QMenu` →
+`QWidget::setParent` → `QWidget::screen()` → `QGuiApplication::screenAt` →
+`QScreen::virtualSiblings()`, `EXC_BAD_ACCESS` at `0x462` and `0x210`, on the main thread; on
+Cocoa also in `libqcocoa` while a window is ordered out. A plot in a dialog, pyqtgraph's Export
+window shown once, the dialog deleted, then `gc.collect()`: 3 crashes in 3 runs on each platform,
+with the Export window visible or hidden, with or without a save dialog. With the `self.screen()`
+call skipped, none. With `ExportWindow`, none, including when the collector and not
+`release_export_window()` frees it.
+
+Whether this is the reported crash is not established. It has the reported signature: the main
+thread, a small invalid address (`0x3` in the report), at the moment a window is shown, some time
+after the cause. But in the released code each new tool dialog takes the screen's wrapper at its
+first show (`keep_on_screen`), before the previous dialog is deleted and its Export window
+collected, and no sequence was found in the application before the fix that leaves an Export
+window as the wrapper's parent when it is collected: the Depth Plot sessions run under lldb on
+72c1504 never reached `QScreen::~QScreen()`. The tests reach it because they build tools without
+a parent. The reporter's backtrace is still needed.
+
+M31 and R89 (a collection destroying a retired ROI's C++ object "on a bad pointer") may be the
+same mechanism with a different child wrapper. Not checked.
 
 ### Fix
 `DepthPlotDialog` makes a `plot_export.ExportWindow` with its plot and sets it as the scene's
@@ -6661,6 +6690,27 @@ For the next report: `main()` calls `crash_log.enable_crash_log()`, which append
 Python traceback of a crash. `QuickLook3.spec` sets `CFBundleShortVersionString` to the release
 (`3.1.1`) and `CFBundleVersion` to the full setuptools_scm version. `docs/index.md` asks for the
 crash report and the log.
+
+### Nothing calls `QWidget.screen()` any more
+`pyql3/gui/screens.py` (`screen_of`) finds a window's screen with `QGuiApplication.screenAt`,
+which gives the wrapper no parent. `keep_on_screen()` uses it. `ExportWindow.show()` sets pyqtgraph's
+`shown` flag before calling pyqtgraph's `show`, so the `self.screen()` call is skipped, and centres
+the window itself. `ExportWindow.updateFormatList()` also drops pyqtgraph's "Matplotlib Window"
+entry, which raised `ModuleNotFoundError` since R96. Covered by `tests/test_plot_export.py`:
+`test_showing_the_export_window_does_not_take_the_screen`,
+`test_showing_a_tool_does_not_take_the_screen`,
+`test_the_screen_survives_the_collector_freeing_an_export_window` (a child process, which died
+with SIGSEGV before the change), `test_the_export_window_opens_in_the_middle_of_the_screen` and
+`test_the_export_window_does_not_offer_matplotlib`.
+
+Still left to the collector after a tool closes, per plot: pyqtgraph's parentless menus
+(`ViewBoxMenu`, the plot's control menu), an exporter's `QColorDialog` and parameter objects, and
+`SignalProxy` timers. All are hidden and none calls `screen()`. Deleting pyqtgraph's menus
+explicitly crashed before (`AGENTS.md`, "Qt object lifetime"), so they are left.
+
+Choosing CSV with "Entire Scene" selected in the Export window raises `TypeError` in pyqtgraph and
+does nothing; the Depth Plot's Export... button selects the plot, so it takes a deliberate click
+to get there. Not changed.
 
 ### The other plots
 The Cuts, Strehl and Display Peak Fit plots and the image viewer had the same windows behind

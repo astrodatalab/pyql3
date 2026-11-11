@@ -581,6 +581,15 @@ its three (image, colour bar, channel plot) in `release_export_windows()`, which
 `tests/test_menu_actions.py::test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes`
 checks every tool, and its `WITH_PLOTS` names the tools that have one.
 
+**Never call `QWidget.screen()`; use `pyql3.gui.screens.screen_of(window)`** (`BUGS.md` R97).
+PySide6 6.7.3 makes the returned `QScreen`'s wrapper a child of the widget's wrapper, and the
+garbage collector, freeing a Python-owned widget that asked last, can then delete the application's
+`QScreen` (lldb: `gc_collect_main` → `SbkDeallocWrapperCommon` → `QScreen::~QScreen`). The crash
+comes later, on the main thread at a small invalid address, when the next window is shown or a menu
+is destroyed. `QGuiApplication.screenAt()` and `primaryScreen()` are static and safe. pyqtgraph's
+`ExportDialog.show()` calls `self.screen()`; `ExportWindow.show()` exists to skip that, so do not
+show a plain `ExportDialog`.
+
 ## UI design
 
 The original IDL interface was highly utilitarian, with specific controls ("Set", "Fix",

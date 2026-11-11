@@ -17,6 +17,8 @@ image viewer call these functions themselves.
 import shiboken6
 from pyqtgraph.GraphicsScene.exportDialog import ExportDialog
 
+from pyql3.gui.screens import screen_of
+
 
 class ExportWindow(ExportDialog):
     """pyqtgraph's Export window, keeping the save dialogs its exporters open."""
@@ -24,6 +26,31 @@ class ExportWindow(ExportDialog):
     def __init__(self, scene):
         super().__init__(scene)
         self.save_dialogs = []
+
+    def show(self, item=None):
+        """Show the window, in the middle of the screen the first time.
+
+        pyqtgraph's `show` does the same with `self.screen()`, which lets the garbage collector
+        delete the application's `QScreen` (`pyql3.gui.screens`). Setting `shown` first makes
+        pyqtgraph skip that.
+        """
+        first = not self.shown
+        self.shown = True
+        super().show(item)
+        screen = screen_of(self) if first else None
+        if screen is not None:
+            frame = self.frameGeometry()
+            frame.moveCenter(screen.availableGeometry().center())
+            self.move(frame.topLeft())
+
+    def updateFormatList(self):
+        """List the formats, without pyqtgraph's "Matplotlib Window": matplotlib is not
+        installed (`BUGS.md` R96), so choosing it raised `ModuleNotFoundError` and did nothing."""
+        super().updateFormatList()
+        formats = self.ui.formatList
+        for row in reversed(range(formats.count())):
+            if formats.item(row).expClass.__name__ == "MatplotlibExporter":
+                formats.takeItem(row)
 
     def exportClicked(self):
         super().exportClicked()

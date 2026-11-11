@@ -2,11 +2,11 @@ import gc
 
 from PySide6.QtWidgets import QDialog, QVBoxLayout
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QGuiApplication
 
 from pyql3.core import coords
 from pyql3.gui import plot_export
 from pyql3.gui.scene_items import delete_items, release_scene_references
+from pyql3.gui.screens import screen_of
 
 
 def keep_on_screen(window):
@@ -18,7 +18,7 @@ def keep_on_screen(window):
     screen itself, so the dialog is not lost, but it appears somewhere unrelated to where the user
     was looking.
     """
-    screen = window.screen() or QGuiApplication.primaryScreen()
+    screen = screen_of(window)      # never window.screen(): see pyql3.gui.screens
     if screen is None:
         return
 
