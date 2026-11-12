@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QApplication, QSplashScreen
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtCore import Qt
 from pyql3 import get_resource_path
+from pyql3.gui.accessibility import install_plain_item_views
 from pyql3.gui.file_open import FileOpenHandler
 from pyql3.gui.window_manager import get_window_manager
 from pyql3.services.crash_log import enable_crash_log
@@ -61,6 +62,10 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("QuickLook3")
     app.setApplicationDisplayName("QuickLook3")
+
+    # Before any window exists: Qt 6.7's macOS accessibility code crashes on the rows and cells
+    # of a list, tree or table once another program has read them (BUGS.md R98)
+    install_plain_item_views()
 
     # Catch Finder "open with" requests, which arrive as events rather than argv. Installed
     # before the window exists because a cold launch delivers the event first; the handler

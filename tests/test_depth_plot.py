@@ -271,10 +271,11 @@ def test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs(
     assert not shiboken6.isValid(svg_dialog), "a save dialog outlived its plot"
 
 
-def test_a_save_dialog_is_deleted_once_the_file_is_saved(loaded_viewer, qt_save_dialogs,
+def test_a_used_save_dialog_is_deleted_when_the_plot_closes(loaded_viewer, qt_save_dialogs,
                                                           tmp_path):
-    """The save dialog goes when the user has saved, not when the plot closes, and the Export
-    window closes with it but is kept for the next export (`BUGS.md` R97)."""
+    """A save dialog the user has finished with is hidden and kept, then deleted with the plot.
+    Deleted right after the save, its file lists were destroyed while a program reading the
+    screen could still hold their rows, which Qt 6.7 on macOS does not survive (`BUGS.md` R98)."""
     dialog = DepthPlotDialog(image_viewer=loaded_viewer, initial_center=(20, 20))
     window = _open_export_window(dialog, "button")
     save_dialog = _export_as(window, "CSV")
@@ -284,9 +285,13 @@ def test_a_save_dialog_is_deleted_once_the_file_is_saved(loaded_viewer, qt_save_
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     assert target.exists()
-    assert not shiboken6.isValid(save_dialog), "the save dialog was kept after the save"
+    assert shiboken6.isValid(save_dialog), "the save dialog was deleted right after the save"
+    assert not save_dialog.isVisible()
     assert shiboken6.isValid(window) and not window.isVisible()
+
     dialog.close()
+
+    assert not shiboken6.isValid(save_dialog), "a save dialog outlived its plot"
 
 
 # --------------------------------------------------- circular aperture + sky annulus

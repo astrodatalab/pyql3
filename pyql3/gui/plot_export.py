@@ -8,9 +8,8 @@ garbage collector freed the reference cycles they were left in; the collector th
 destructors. That is the kind of collection that crashed in `BUGS.md` M31 and R89, and an Export
 window still on screen is closed by its destructor from inside the collection.
 
-`ExportWindow` keeps the save dialogs its exporters open and lets each delete itself once the
-user has saved or cancelled. `release_export_window()` deletes the window and any save dialog
-still open, so the collector never destroys either. A tool calls
+`ExportWindow` keeps the save dialogs its exporters open. `release_export_window()` deletes the
+window and those dialogs, open or already used, so the collector never destroys either. A tool calls
 `BaseToolDialog.attach_export_window()`, whose `tear_down()` releases it; Display Peak Fit and the
 image viewer call these functions themselves.
 """
@@ -78,13 +77,14 @@ class ExportWindow(ExportDialog):
         dialog = getattr(exporter, 'fileDialog', None)
         if dialog is None or any(dialog is kept for kept in self.save_dialogs):
             return
-        # Saved or cancelled, it is not shown again: the next export opens a new one
-        dialog.finished.connect(dialog.deleteLater)
+        # Saved or cancelled, the dialog is not shown again (the next export opens a new one),
+        # but it is kept, hidden, until `release()`. Deleting it here destroyed its file lists
+        # in the middle of a session, which Qt 6.7 on macOS does not survive once a program
+        # reading the screen has looked at them (`BUGS.md` R98).
         # pyqtgraph writes the file from the dialog's `fileSelected`; `_write` does it instead,
         # so that it knows whether the file was written
         dialog.fileSelected.disconnect(exporter.fileSaveFinished)
         dialog.fileSelected.connect(lambda name: self._write(exporter, name))
-        self.save_dialogs = [kept for kept in self.save_dialogs if shiboken6.isValid(kept)]
         self.save_dialogs.append(dialog)
 
     def _write(self, exporter, name):
@@ -98,7 +98,7 @@ class ExportWindow(ExportDialog):
         self.close()
 
     def release(self):
-        """Delete every save dialog still open, then this window."""
+        """Delete every save dialog, open or already used, then this window."""
         for dialog in self.save_dialogs:
             if shiboken6.isValid(dialog):
                 shiboken6.delete(dialog)
@@ -123,7 +123,7 @@ def attach_export_window(view):
 
 
 def release_export_window(view):
-    """Delete the Export window of `view` and its open save dialogs. Call it when the window
+    """Delete the Export window of `view` and its save dialogs. Call it when the window
     showing the view is torn down."""
     scene = view.scene()
     window = getattr(scene, 'exportDialog', None)

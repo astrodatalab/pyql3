@@ -6601,8 +6601,8 @@ painted. From source, the splash appears 111–112 ms after the interpreter star
 
 ## R97. Every Export from the Plot Window left two windows for the garbage collector to destroy, one possibly still on screen
 
-- **Status:** ✅ FIXED — `pyql3/gui/plot_export.py` (`ExportWindow`, `attach_export_window`, `release_export_window`), `pyql3/gui/tools/base_tool.py` (`attach_export_window`, `tear_down`), `pyql3/gui/tools/depth_plot.py` (`__init__`, `open_export_dialog`), `cuts.py` and `strehl.py` (`__init__`), `fitting.py` (`DisplayPeakFitDialog.__init__`, `.done`), `pyql3/gui/viewers/image_viewer.py` (`__init__`, `release_export_windows`), `pyql3/gui/main_window.py` (`closeEvent`), `pyql3/gui/screens.py` (`screen_of`, used by `keep_on_screen` and `ExportWindow.show`, so that nothing calls `QWidget.screen()`; `tests/test_plot_export.py`), covered by `tests/test_depth_plot.py::test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs` (the Export... button and the plot's right-click Export...), `::test_a_save_dialog_is_deleted_once_the_file_is_saved`, `tests/test_menu_actions.py::test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes` (every tool), `tests/test_multi_window.py::test_closing_display_peak_fit_deletes_its_export_windows` and `::test_closing_a_window_deletes_the_export_windows_of_its_image`. The Depth Plot was fixed first, in 7d39f03; the other plots after it. Added with it, to learn more from the next crash: `pyql3/services/crash_log.py` (`tests/test_crash_log.py`) and the version in the bundle's `Info.plist` (`QuickLook3.spec`).
-- **Severity:** high if it is the reported crash, which is not established
+- **Status:** ✅ FIXED — `pyql3/gui/plot_export.py` (`ExportWindow`, `attach_export_window`, `release_export_window`), `pyql3/gui/tools/base_tool.py` (`attach_export_window`, `tear_down`), `pyql3/gui/tools/depth_plot.py` (`__init__`, `open_export_dialog`), `cuts.py` and `strehl.py` (`__init__`), `fitting.py` (`DisplayPeakFitDialog.__init__`, `.done`), `pyql3/gui/viewers/image_viewer.py` (`__init__`, `release_export_windows`), `pyql3/gui/main_window.py` (`closeEvent`), `pyql3/gui/screens.py` (`screen_of`, used by `keep_on_screen` and `ExportWindow.show`, so that nothing calls `QWidget.screen()`; `tests/test_plot_export.py`), covered by `tests/test_depth_plot.py::test_closing_the_depth_plot_deletes_its_export_window_and_save_dialogs` (the Export... button and the plot's right-click Export...), `::test_a_used_save_dialog_is_deleted_when_the_plot_closes`, `tests/test_menu_actions.py::test_every_plot_in_a_tool_has_an_export_window_that_closing_deletes` (every tool), `tests/test_multi_window.py::test_closing_display_peak_fit_deletes_its_export_windows` and `::test_closing_a_window_deletes_the_export_windows_of_its_image`. The Depth Plot was fixed first, in 7d39f03; the other plots after it. Added with it, to learn more from the next crash: `pyql3/services/crash_log.py` (`tests/test_crash_log.py`) and the version in the bundle's `Info.plist` (`QuickLook3.spec`).
+- **Severity:** medium. It is not the reported crash, which is R98
 - **Files:** `pyql3/gui/tools/depth_plot.py` (`open_export_dialog`); pyqtgraph 0.14.0 `GraphicsScene/exportDialog.py`, `exporters/Exporter.py` (`fileSaveDialog`)
 - **Related:** M31 and R89, the same kind of collection with retired ROIs. Reported by a user, 2026-11-10.
 
@@ -6664,14 +6664,15 @@ with the Export window visible or hidden, with or without a save dialog. With th
 call skipped, none. With `ExportWindow`, none, including when the collector and not
 `release_export_window()` frees it.
 
-Whether this is the reported crash is not established. It has the reported signature: the main
-thread, a small invalid address (`0x3` in the report), at the moment a window is shown, some time
-after the cause. But in the released code each new tool dialog takes the screen's wrapper at its
+This is not the reported crash. The reporter ran a build with this fix on 2026-11-12 and it
+still quit; the backtraces they then sent are in Qt's macOS accessibility code (R98). It had the
+reported signature: the main thread, a small invalid address (`0x3` in the report), at the moment
+a window is shown, some time after the cause. But in the released code each new tool dialog takes the screen's wrapper at its
 first show (`keep_on_screen`), before the previous dialog is deleted and its Export window
 collected, and no sequence was found in the application before the fix that leaves an Export
 window as the wrapper's parent when it is collected: the Depth Plot sessions run under lldb on
 72c1504 never reached `QScreen::~QScreen()`. The tests reach it because they build tools without
-a parent. The reporter's backtrace is still needed.
+a parent.
 
 M31 and R89 (a collection destroying a retired ROI's C++ object "on a bad pointer") may be the
 same mechanism with a different child wrapper. Not checked.
@@ -6680,9 +6681,10 @@ same mechanism with a different child wrapper. Not checked.
 `DepthPlotDialog` makes a `plot_export.ExportWindow` with its plot and sets it as the scene's
 `exportDialog` (0.4 ms). pyqtgraph's own right-click Export... builds a window only when the scene
 has none, so the button and the menu show the same one. The window keeps each save dialog its
-exporters open and connects the dialog's `finished` to `deleteLater`, so a save dialog is deleted
-once the user saves or cancels. `tear_down()` deletes the window and any save dialog still open,
-before `super().tear_down()` collects. In the probe, closing the plot then left no Export window or
+exporters open. `tear_down()` deletes the window and every save dialog, open or already used,
+before `super().tear_down()` collects. (At first a save dialog was deleted as soon as the user
+saved or cancelled, through `deleteLater`; that deletion was where two of the six crashes of R98
+began, so a used dialog now stays, hidden, until the plot closes.) In the probe, closing the plot then left no Export window or
 save dialog, and the next collection freed 123 objects.
 
 For the next report: `main()` calls `crash_log.enable_crash_log()`, which appends to
@@ -6722,6 +6724,82 @@ shown again, since each Display Peak Fit builds a new one. The image viewer has 
 menu (the image, the colour bar, which is hidden until it is turned on, and the channel plot under
 the image); `MainWindow.closeEvent` calls `ImageViewer.release_export_windows()`. The test sweeper
 (`tests/conftest.py::destroy_leftover_windows`) calls it too, for viewers built without a window.
+
+## R98. Qt's macOS accessibility code frees table cells twice: the application quits when a save dialog's file list changes or is deleted
+
+- **Status:** ✅ WORKED AROUND — `pyql3/gui/accessibility.py` (`plain_item_view_interface`, `install_plain_item_views`), called from `main.py` after the `QApplication` is made; `pyql3/gui/plot_export.py` (`ExportWindow.exportClicked` no longer deletes a used save dialog). Covered by `tests/test_accessibility.py` and `tests/test_depth_plot.py::test_a_used_save_dialog_is_deleted_when_the_plot_closes`. The defect is in Qt 6.7.3 and is still there; the suite cannot reach it, because it is in the Cocoa platform plugin and the suite runs offscreen. `agent_tests/probes/ax_save_dialog_probe.py` reproduces it on a Mac.
+- **Severity:** high: the application quits, for any user with a program running that reads the screen
+- **Files:** Qt 6.7.3 `src/plugins/platforms/cocoa/qcocoaaccessibilityelement.mm`, `src/gui/accessible/qaccessiblecache_mac.mm`
+- **Related:** R97, the first report of this crash, where a different crash was found and fixed. QTBUG-134784.
+
+### Report
+The reporter of R97 ran a build with that fix (2026-11-12, macOS 26.4, Mac17,9) and QuickLook 3
+quit six times in 75 minutes, each when saving from the Plot Window's Export window.
+`~/.pyql3/crash.log` showed the main thread with one Python frame, `app.exec()`: no Python code
+was running, which ruled out the collector and the export code. The six macOS crash reports
+(`.ips`) have two backtraces, both on the main thread:
+
+- four `EXC_BAD_ACCESS (SIGSEGV)`: an autorelease pool is emptied → `-[__NSArrayM dealloc]` →
+  `libqcocoa` (an element's `dealloc`) → `-[__NSArrayM dealloc]` →
+  `__RELEASE_OBJECTS_IN_THE_ARRAY__`;
+- two `SIGABRT`: the save dialog's deferred delete (`QFileDialogWrapper::~QFileDialogWrapper`) →
+  `QSplitter::~QSplitter` → a child's `QWidget::~QWidget` → `QAccessibleCache::objectDestroyed` →
+  `deleteInterface` → a table interface's destructor → `deleteInterface` →
+  `QAccessibleCache::removeCocoaElement` → `doesNotRecognizeSelector:`.
+
+### Cause
+Read in the Qt 6.7.3 source. For a list, tree or table, `QMacAccessibilityElement` makes an element
+per row, and a placeholder element per cell when a row's children are asked for. A cell is
+retained only by its row's `columns` array. When anything about the cell is read, `qtInterface`
+turns the placeholder into the cell's element and enters it in `QAccessibleCache`
+(`cache->insertElement(axid, self)`), which does not retain it. `invalidate`, which the cache calls
+when the cell's interface is deleted, ends in `[self release]`, as if the cache held a reference.
+
+- The cell's interface is deleted while its row is alive (the model changed): the release frees
+  the cell and the row's array still holds it. When the row is freed, the array releases freed
+  memory: the segmentation fault.
+- The row is freed while the cell is in the cache (the row count changed, so the table's `rows`
+  array was replaced and autoreleased): the cell is freed and the cache still lists it. When the
+  view is deleted, its table interface deletes its cells' interfaces and the cache sends
+  `invalidate` to whatever is now at that address: the abort.
+
+None of this code runs unless another program reads the application through the macOS
+accessibility interface: VoiceOver, some window managers, text expanders, automation tools. That
+is why it was intermittent, was never seen in development, and also happened on opening the Depth
+Plot. A save dialog is the likely place because its file lists gain a row when the file is
+written. Qt fixed it in b1ed5f6 ("macOS a11y: maintain reference count for cached elements",
+QTBUG-134784), in 6.8.4 and 6.9.1 and in no 6.7 release. Other applications report further
+crashes in the same code in later releases (QTBUG-149612, QTBUG-149629).
+
+### Reproduced
+`agent_tests/probes/ax_save_dialog_probe.py` reads Qt's own save dialog through `NSAccessibility`
+from inside the process (`ctypes` and the Objective-C runtime, so no permission is needed): every
+element's children, rows, columns, role, title, label, value and parent. It then writes a file
+into the folder shown, reads again, and deletes the dialog. On macOS 27.2 with PySide6 6.7.3: an
+abort in `QAccessibleCache::removeCocoaElement`, "unrecognized selector `invalidate`" sent to an
+unrelated object, in 1 run of 1, and with `MallocScribble=1` a segmentation fault in 2 runs of 2.
+A walk that asks only for children does not crash: a cell enters the cache only when one of its
+values is read. With the workaround: no crash in 3 runs.
+
+### Workaround
+`install_plain_item_views()` installs, on macOS only, a `QAccessible` factory that gives every
+`QAbstractItemView` except a header a `QAccessibleWidget`. That interface has no table interface,
+so Qt makes no rows and no cells. The module keeps each interface it makes until Qt deletes it,
+because Python owns it. The cost: a program reading the screen sees each list, tree or table as
+one element, without its contents. Other platforms keep Qt's interfaces.
+
+`ExportWindow` no longer deletes a save dialog once the user has saved or cancelled. It is hidden
+and kept until the plot's window closes, when `release()` deletes it. Each one kept is a hidden
+`QFileDialog` with its file-system model, per export, for the life of the plot's window.
+
+### Not done
+- PySide6 is still 6.7.3 (`pyside6>=6.6.0,<6.8.0`, with no recorded reason for the upper limit).
+  Upgrading past 6.8.4 would remove the defect itself; the factory should be removed then, after
+  the probe has been run against the new version.
+- The workaround has not been run on the reporter's machine, or against a real program reading
+  the screen.
+- `pyql3/_version.py` in the reporter's bundle was stale (`3.1.1.dev1+gdf5b039fd.d20261109` in the
+  crash log, `3.1.2` in the `.ips` files): `build_app.sh` does not regenerate it.
 
 ## R65–R80, R84, R86–R88, R90–R95. Minor items
 

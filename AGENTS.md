@@ -590,6 +590,19 @@ is destroyed. `QGuiApplication.screenAt()` and `primaryScreen()` are static and 
 `ExportDialog.show()` calls `self.screen()`; `ExportWindow.show()` exists to skip that, so do not
 show a plain `ExportDialog`.
 
+**On macOS every list, tree and table has a plain accessibility interface, on purpose** (`BUGS.md`
+R98). Qt 6.7's Cocoa accessibility code frees a table's cell elements while a row or its element
+cache still points at them, so once a program that reads the screen (VoiceOver, a window manager,
+an automation tool) has read a list whose rows then change, the application quits: a segmentation
+fault in `-[__NSArrayM dealloc]` from an autorelease pool, or an abort in
+`QAccessibleCache::removeCocoaElement`. No Python frame is on the stack in either.
+`pyql3/gui/accessibility.py` installs a `QAccessible` factory from `main.py`, before any window
+exists, that gives each `QAbstractItemView` a `QAccessibleWidget`, which has no rows or cells. Do
+not remove it while PySide6 is below 6.8.4, and run `agent_tests/probes/ax_save_dialog_probe.py`
+on a Mac before removing it afterwards: the suite runs offscreen and cannot reach this code. For
+the same reason `ExportWindow` keeps a used save dialog, hidden, until its plot's window closes,
+and does not delete it after each save.
+
 ## UI design
 
 The original IDL interface was highly utilitarian, with specific controls ("Set", "Fix",
