@@ -601,7 +601,11 @@ exists, that gives each `QAbstractItemView` a `QAccessibleWidget`, which has no 
 not remove it while PySide6 is below 6.8.4, and run `agent_tests/probes/ax_save_dialog_probe.py`
 on a Mac before removing it afterwards: the suite runs offscreen and cannot reach this code. For
 the same reason `ExportWindow` keeps a used save dialog, hidden, until its plot's window closes,
-and does not delete it after each save.
+and does not delete it after each save; and it opens that dialog itself
+(`ExportWindow._open_save_dialog`), as a plain `QFileDialog`, because pyqtgraph's `FileDialog`
+turns the macOS save panel off and shows Qt's own dialog, with the file lists that crashed. A test
+that reaches a save dialog needs the `qt_save_dialogs` fixture, which forces Qt's dialog: a
+system dialog is a real window nothing in the suite can close.
 
 ## UI design
 

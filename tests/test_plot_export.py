@@ -89,6 +89,38 @@ def _press_export(window, format_name):
     return window.currentExporter.fileDialog
 
 
+def test_the_save_dialog_is_the_systems_own(plot, qt_save_dialogs):
+    """pyqtgraph turns the macOS save panel off and shows Qt's own dialog there, the only file
+    dialog in the application that was not the system's (`BUGS.md` R98). The fixture still gives
+    the suite Qt's dialog, through the application attribute."""
+    from PySide6.QtWidgets import QFileDialog
+
+    window = plot.scene().exportDialog
+    window.show(plot.plotItem)
+    save_dialog = _press_export(window, "CSV")
+
+    assert save_dialog.isVisible()
+    assert not save_dialog.testOption(QFileDialog.Option.DontUseNativeDialog)
+    assert save_dialog.acceptMode() == QFileDialog.AcceptMode.AcceptSave
+    assert save_dialog.nameFilters() == ["*.csv", "*.tsv"]
+
+
+def test_the_next_save_dialog_opens_in_the_folder_of_the_last_export(plot, qt_save_dialogs,
+                                                                     tmp_path):
+    window = plot.scene().exportDialog
+    window.show(plot.plotItem)
+    save_dialog = _press_export(window, "CSV")
+    save_dialog.selectFile(str(tmp_path / "first.csv"))
+    save_dialog.accept()
+    assert (tmp_path / "first.csv").exists()
+
+    window.show(plot.plotItem)
+    second = _press_export(window, "CSV")
+
+    assert second is not save_dialog
+    assert pathlib.Path(second.directory().absolutePath()).resolve() == tmp_path.resolve()
+
+
 def test_the_export_window_closes_once_the_file_is_saved(plot, qt_save_dialogs, tmp_path):
     """Left open after a save, it looked as if nothing had happened."""
     window = plot.scene().exportDialog

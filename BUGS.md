@@ -6789,8 +6789,26 @@ because Python owns it. The cost: a program reading the screen sees each list, t
 one element, without its contents. Other platforms keep Qt's interfaces.
 
 `ExportWindow` no longer deletes a save dialog once the user has saved or cancelled. It is hidden
-and kept until the plot's window closes, when `release()` deletes it. Each one kept is a hidden
-`QFileDialog` with its file-system model, per export, for the life of the plot's window.
+and kept until the plot's window closes, when `release()` deletes it.
+
+### The Export save dialog is now the system's
+pyqtgraph's `FileDialog` sets `DontUseNativeDialog` on macOS (its comment: the native dialog did
+not appear in save mode), so Export was the one file dialog in the application that was Qt's own,
+and its file lists were where this crash was reported. `ExportWindow.exportClicked` now gives the
+exporter its own `fileSaveDialog` (`_open_save_dialog`), which opens a plain `QFileDialog`: the
+macOS save panel, and on Windows and Linux the system dialog pyqtgraph already used there. It
+keeps pyqtgraph's file types, its last export folder, and `fileSaveFinished`, which adds the
+extension. With the system's dialog Qt builds none of its own dialog's widgets, so a kept dialog
+holds no file lists and no file-system model.
+
+Checked on macOS 27.2 on the real display (2026-11-12): pressing Export for CSV, Image File and
+SVG shows an `NSSavePanel` each time, with the file-type menu where there is more than one type,
+and Cancel closes it and leaves the Export window open. Pressing Save cannot be driven from a script without the accessibility permission, so the
+saves were checked by hand the same day: CSV, image and SVG files were written with the right
+extension and the Export window closed after each.
+Covered by `tests/test_plot_export.py::test_the_save_dialog_is_the_systems_own` and
+`::test_the_next_save_dialog_opens_in_the_folder_of_the_last_export`; the suite itself runs Qt's
+dialog, through `AA_DontUseNativeDialogs`, since a system dialog cannot be closed from a test.
 
 ### Not done
 - PySide6 is still 6.7.3 (`pyside6>=6.6.0,<6.8.0`, with no recorded reason for the upper limit).

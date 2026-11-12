@@ -13,13 +13,18 @@ window and those dialogs, open or already used, so the collector never destroys 
 `BaseToolDialog.attach_export_window()`, whose `tear_down()` releases it; Display Peak Fit and the
 image viewer call these functions themselves.
 """
+import importlib
+
 import shiboken6
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 from pyqtgraph.exporters import CSVExporter
 from pyqtgraph.graphicsItems.PlotItem import PlotItem
 from pyqtgraph.GraphicsScene.exportDialog import ExportDialog
 
 from pyql3.gui.screens import screen_of
+
+# The module, which holds `LastExportDirectory`. `pyqtgraph.exporters.Exporter` is the class.
+_pyqtgraph_exporter = importlib.import_module("pyqtgraph.exporters.Exporter")
 
 
 class ExportWindow(ExportDialog):
@@ -56,7 +61,8 @@ class ExportWindow(ExportDialog):
                 formats.takeItem(row)
 
     def exportClicked(self):
-        """Open the save dialog for the chosen format, and write the file through `_write`."""
+        """Export in the chosen format: to a file the user names in a save dialog, written
+        through `_write`, for every format that is a file."""
         exporter = self.currentExporter
         if isinstance(exporter, CSVExporter) and not isinstance(exporter.item, PlotItem):
             # pyqtgraph raises "Must have a PlotItem selected for CSV export." here
@@ -68,24 +74,46 @@ class ExportWindow(ExportDialog):
                            "Choose an image format instead.")
             QMessageBox.warning(self, "Export", message)
             return
+        # pyqtgraph's exporter opens the save dialog from its `export()`; this window opens it
+        # instead, so that it is the system's own and its file is written through `_write`
+        exporter.fileSaveDialog = (
+            lambda filter=None, opts=None: self._open_save_dialog(exporter, filter, opts))
         try:
             super().exportClicked()
         except Exception as exc:
             # pyqtgraph raises from this slot, which prints a traceback the user never sees
             QMessageBox.warning(self, "Export", f"Could not export: {exc}")
-            return
-        dialog = getattr(exporter, 'fileDialog', None)
-        if dialog is None or any(dialog is kept for kept in self.save_dialogs):
-            return
-        # Saved or cancelled, the dialog is not shown again (the next export opens a new one),
-        # but it is kept, hidden, until `release()`. Deleting it here destroyed its file lists
-        # in the middle of a session, which Qt 6.7 on macOS does not survive once a program
-        # reading the screen has looked at them (`BUGS.md` R98).
-        # pyqtgraph writes the file from the dialog's `fileSelected`; `_write` does it instead,
-        # so that it knows whether the file was written
-        dialog.fileSelected.disconnect(exporter.fileSaveFinished)
+
+    def _open_save_dialog(self, exporter, name_filter, opts):
+        """Show a save dialog for `exporter`, as its `fileSaveDialog(filter, opts)` would.
+
+        pyqtgraph's own (`FileDialog`) is Qt's dialog on macOS, where pyqtgraph turns the
+        system's save panel off; every other file dialog in the application is the system's.
+        Qt's dialog is also where `BUGS.md` R98 was reported. A plain `QFileDialog` is the
+        system's dialog wherever there is one.
+
+        Saved or cancelled, the dialog is not shown again (the next export opens a new one), but
+        it is kept, hidden, until `release()`. Deleting it here destroyed its file lists in the
+        middle of a session, which Qt 6.7 on macOS does not survive once a program reading the
+        screen has looked at them (R98).
+        """
+        dialog = QFileDialog()
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        if isinstance(name_filter, str):
+            dialog.setNameFilter(name_filter)
+        elif isinstance(name_filter, list):
+            dialog.setNameFilters(name_filter)
+        # pyqtgraph records the folder of the last export, in `fileSaveFinished`
+        last_folder = _pyqtgraph_exporter.LastExportDirectory
+        if last_folder is not None:
+            dialog.setDirectory(last_folder)
+        # `fileSaveFinished` reads the chosen file type and these options from the dialog
+        dialog.opts = opts if opts is not None else {}
+        exporter.fileDialog = dialog
         dialog.fileSelected.connect(lambda name: self._write(exporter, name))
         self.save_dialogs.append(dialog)
+        dialog.show()
 
     def _write(self, exporter, name):
         """Write the file the user chose. Close this window when that worked: left open, it
