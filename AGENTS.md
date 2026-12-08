@@ -42,7 +42,10 @@ puts it. Both modes pass today; the finer-grained default buys about a second an
 up. Debug serially — xdist swallows `print` and does not support `--pdb`.
 
 Version numbers come from `setuptools_scm` via git tags — `pyql3/_version.py` is generated,
-never edit it. Release binaries are built by `.github/workflows/release.yml`, triggered by
+never edit it. `setuptools_scm` writes it only when the package is installed, so
+`QuickLook3.spec` rewrites it with the version being built, and outside a checkout
+`pyql3.__version__` reads it before the package metadata: a bundle carries the metadata of the
+last `uv sync`, and a 3.1.2 bundle reported `3.1.1.dev1` that way (`tests/test_version.py`). Release binaries are built by `.github/workflows/release.yml`, triggered by
 pushing a `v*` tag.
 
 ### Reference data (machine-local, never hardcode a path)
@@ -85,7 +88,10 @@ and builds a single `MainWindow`. **Keep that import inside `main()`**: importin
   built last in `ImageViewer.__init__` and reached as `image_viewer.region_layer`. See
   "Regions" below.
 - **`FitsReader`** (`pyql3/core/fits_reader.py`) — HDU list ownership, multi-extension
-  image discovery, header edits, save.
+  image discovery, header edits, save. An ASDF file (Roman WFI) reaches it as an HDU list
+  too: `pyql3/core/asdf_reader.py` builds one, with a header per array and a FITS WCS fitted
+  to the file's gwcs, so nothing downstream has an ASDF case. ASDF is read, never written.
+  The rules are in `docs/developer.md`, "ASDF Files".
 - **`DirectoryPoller`** (`pyql3/services/poller.py`) — auto-loads new FITS files;
   **`ConfigManager`** (`services/config.py`) persists recent files to
   `~/.pyql3/config.json`.
@@ -122,7 +128,8 @@ its path, and the newest is loaded when the hold ends. A file opened by hand sti
 fits_reader.hdul)` when it opens and refuses to write if either has changed.
 
 `MainWindow` caches each tool as a `self._<name>_dialog` attribute and reopens it only if
-not already visible. Those attribute names are listed once, in `MainWindow.TOOL_DIALOG_ATTRS`,
+not already visible. A tool that works on a large image (see "Data state") must also be
+named in `MainWindow.LARGE_IMAGE_TOOLS`; the others are refused while one is loaded. Those attribute names are listed once, in `MainWindow.TOOL_DIALOG_ATTRS`,
 which `close_tool_dialogs()` walks from `closeEvent`. **A new tool must be added to
 `TOOL_DIALOG_ATTRS`** or it will be left on screen after its window closes. Every opener goes
 through `MainWindow._open_tool()`, which raises a visible dialog and replaces (and deletes) a hidden
@@ -203,6 +210,17 @@ under it once more than one is open.
   (Y, X). `apply_axis_mapping()` builds it from the AXIS 1/2/3 combo boxes.
 - `display_data` — a copy of `transposed_data` after `apply_transforms()` applies the DN
   multiplier, flip, and 90° rotations. This is what's on screen; it is not analysis input.
+
+**For a large image the three are not arrays** (`ImageViewer.large_image`). A 2-D image
+above `lazy_image.LARGE_IMAGE_BYTES`, in an ASDF file or an uncompressed FITS one, is shown
+from its file a region at a time, and
+`raw_data`, `transposed_data` and `display_data` are `core/lazy_image.py` `LazyImage`s:
+`shape`, `dtype` and slicing work, and slicing reads only those pixels, but `np.asarray()` of
+one raises `ImageTooLarge`. Code reachable with a large image loaded must slice what it needs
+and never take the whole plane. The ImageItem then holds a strided overview painted over the
+full image's extent, and its coordinates are still full-resolution display pixels: do not put
+a scale transform on it, because regions and the view rotation inherit the item's transform.
+`docs/developer.md`, "Large Images", has the rest.
 
 The DN/s → Total DN conversion is exposed as the `data_multiplier` property, whose value is
 `header_info.total_dn_multiplier()`: `TRUITIME` (seconds) times `COADDS`. `ITIME` is used only when
@@ -627,9 +645,13 @@ Windows. Always build with `uv run pyinstaller --noconfirm QuickLook3.spec` — 
   not find on its own, so ds9 import/export fails only in the frozen build if they are dropped.
   They arrive through `collect_all`'s **hiddenimports**, not its binaries — `collect_dynamic_libs`
   returns nothing for them.
+- `asdf`, `asdf_astropy`, `gwcs`, the four ASDF schema packages and `lz4` go through
+  `collect_all` too. asdf finds its converters and schemas through entry points, so without
+  a package's metadata a bundle opens a Roman file with no WCS and no error. Import them
+  only inside `asdf_reader.open_asdf`: `main.py` imports the poller before the splash screen.
 - Both `build_app.sh` and CI run an explicit verification step that greps `dist/` for the
-  bundled `*lines.txt`, every table in `pyql3/data/colormaps`, and the `regions/_geometry`
-  assets before archiving. Keep that check in place, and keep it matching on the **extension suffix**
+  bundled `*lines.txt`, every table in `pyql3/data/colormaps`, the `regions/_geometry`
+  assets, and the ASDF entry points, schemas and `lz4` extension before archiving. Keep that check in place, and keep it matching on the **extension suffix**
   (`importlib.machinery.EXTENSION_SUFFIXES`; `.pyd` on Windows, `.so` elsewhere): a bare
   `regions/_geometry/*` glob is satisfied by the `__init__.py` and the `tests/` directory
   collected alongside them, so it passes on a build containing no compiled extension at all.

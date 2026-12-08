@@ -2,6 +2,34 @@
 
 [GitHub releases page](https://github.com/astrodatalab/pyql3/releases).
 
+## v3.2.0
+
+- **Added support for ASDF files, including Roman WFI images.** Each image array in the file
+  is listed as an extension, the metadata is shown as a header, and RA/Dec are read from the
+  file's WCS. ASDF files are read only; Save FITS As writes a FITS copy.
+- **Large images open without being read into memory.** A 2D image over 512 MB, in an ASDF
+  file or an uncompressed FITS file, is shown as an overview, and full resolution is read from
+  the file for the area in view. The analysis tools and saving are not available for these
+  images yet.
+- **Corrected the version number the app reports.** The downloaded app could show the version
+  of an earlier build in its About box and crash log.
+
+## v3.1.3
+
+- **Fixed a crash on macOS when saving from a plot's Export window.** It happened when another
+  program that reads the screen was running, such as VoiceOver or some window managers.
+- **Export now uses the macOS save dialog,** like the rest of the app.
+
+## v3.1.2
+
+- **Fixed a possible crash after using a plot's Export window.**
+- **The Export window now closes once the file is saved.**
+- **Export errors are now shown.** A file that cannot be written, or a CSV export with no plot
+  selected, gives a message.
+- **Removed the "Matplotlib Window" export format,** which did nothing.
+- **Added a crash log.** If QuickLook 3 quits unexpectedly, `~/.pyql3/crash.log` records it; see
+  the documentation for what to send with a report.
+
 ## v3.1.1
 
 - **Improved load speed.** Every time it started, the downloaded app rebuilt matplotlib's font

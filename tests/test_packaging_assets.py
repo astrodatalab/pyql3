@@ -34,6 +34,22 @@ def test_pyinstaller_spec_includes_all_assets():
     assert "collect_all('regions')" in content, "QuickLook3.spec missing regions collection"
 
 
+def test_pyinstaller_spec_collects_the_asdf_packages():
+    """asdf finds its converters and schemas through entry points, which PyInstaller does not
+    follow: without `collect_all` a bundle opens a Roman file with no WCS, or not at all."""
+    content = pathlib.Path("QuickLook3.spec").read_text(encoding="utf-8")
+    for package in ("asdf", "asdf_astropy", "asdf_standard", "asdf_transform_schemas",
+                    "asdf_wcs_schemas", "asdf_coordinates_schemas", "gwcs", "lz4"):
+        assert f"'{package}'" in content, f"QuickLook3.spec does not collect {package}"
+    assert "'asdf'" in content.split("CFBundleDocumentTypes")[1], \
+        "the .app does not claim .asdf documents"
+
+    import asdf
+    import asdf_astropy
+    import gwcs
+    import lz4.block
+
+
 def test_macos_bundle_declares_an_identifier_and_fits_documents():
     """The .app has to be identifiable and has to claim FITS files.
 

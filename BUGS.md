@@ -6816,8 +6816,14 @@ dialog, through `AA_DontUseNativeDialogs`, since a system dialog cannot be close
   the probe has been run against the new version.
 - The workaround has not been run on the reporter's machine, or against a real program reading
   the screen.
-- `pyql3/_version.py` in the reporter's bundle was stale (`3.1.1.dev1+gdf5b039fd.d20261109` in the
-  crash log, `3.1.2` in the `.ips` files): `build_app.sh` does not regenerate it.
+
+### The bundle reported an old version
+The reporter's crash log named `3.1.1.dev1+gdf5b039fd.d20261109`; the `.ips` files, which read
+`Info.plist`, said `3.1.2`. A bundle has no `.git`, so `pyql3.__version__` came from the package
+metadata PyInstaller had collected, which was that of the build machine's last `uv sync`.
+`_determine_version()` now reads `pyql3/_version.py` before the metadata, and `QuickLook3.spec`
+writes the version being built into that file (`tests/test_version.py`). A bundle built from the
+changed spec logged the version of its checkout.
 
 ## R65–R80, R84, R86–R88, R90–R95. Minor items
 

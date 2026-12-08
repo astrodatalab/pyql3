@@ -1,6 +1,6 @@
 # QuickLook 3
 
-QuickLook 3 is a modern, high-performance Python/Qt-based application designed for viewing integral field spectroscopy data. It provides a comprehensive graphical interface to interactively visualize both 2D images and 3D data cubes. This tool is a replacement for the legacy IDL `qlook2` GUI for viewing and analyzing FITS data originally built for the OSIRIS instrument at the Keck Observatory. While QuickLook 3 is optimized for OSIRIS data, it should work for most IFU instruments including JWST NIRSpec IFU and Gemini NIFS. 
+QuickLook 3 is a modern, high-performance Python/Qt-based application designed for viewing integral field spectroscopy data. It provides a comprehensive graphical interface to interactively visualize both 2D images and 3D data cubes. This tool is a replacement for the legacy IDL `qlook2` GUI for viewing and analyzing FITS data originally built for the OSIRIS instrument at the Keck Observatory. While QuickLook 3 works for most 2D images and IFU datacubes including JWST NIRSpec IFU and Gemini NIFS. In addition to FITS files, Quicklook 3 also supports ASDF. 
 
 <p float="left">
   <img src="docs/images/main_window.png" width="49%" alt="Main Window" />
@@ -19,7 +19,9 @@ QuickLook 3 is a modern, high-performance Python/Qt-based application designed f
 - **Analysis Tools**: Built-in 1D profile cuts (horizontal, vertical, arbitrary lines), SNR estimates, Encircled Energy plots, and 2D Peak Fitting with data, model and residual images.
 - **FITS Datacube Arithmetic**: Execute image and cube math (addition, subtraction, division, scalar scaling) between open datasets.
 - **Multiple Cubes at Once**: Each window is an independent view — its own file, display settings, tool dialogs and directory watch — so two dithers, or a frame and its sky, can be compared side by side rather than reloaded in turn.
-- **Directory Polling**: Watch a directory and load new FITS files as they are written, including files written from another host onto an NFS share. A frame is announced only after its size and modification time are unchanged across consecutive scans, and a burst of arrivals displays only the most recent frame.
+- **ASDF and Roman WFI Images**: Open ASDF files as well as FITS. Each image array in the file (for example, for a Roman product: `data`, `dq`, `err`, ...) is listed as an extension, the metadata is shown as a header, and the file's gwcs gives the RA/Dec readout. See [Roman and other ASDF files](#roman-and-other-asdf-files).
+- **Efficiently Read Large Images**: A 2D image of more than 512 MB, in an uncompressed FITS file or an ASDF file, is not read into memory. An overview of the whole image is shown, and full resolution is read from the file for the area in view, so a multi-gigabyte mosaic opens quickly and uses little memory. The analysis tools, Save FITS As and saving header edits are not available for such an image yet; gzipped and tile-compressed FITS files and cubes are still read whole.
+- **Directory Polling**: Watch a directory and load new FITS or ASDF files as they are written, including files written from another host onto an NFS share. A frame is announced only after its size and modification time are unchanged across consecutive scans, and a burst of arrivals displays only the most recent frame.
 - **Header Editor**: View and modify FITS header cards directly in the UI.
 
 ## Download
@@ -102,8 +104,8 @@ the file (`rm ~/.local/bin/quicklook3`); nothing else is written. macOS and Linu
 On macOS, open a freshly downloaded `QuickLook3.app` from Finder once (or run
 `xattr -cr /Applications/QuickLook3.app`) before using `quicklook3`: macOS kills a quarantined app
 started from a shell without printing anything. The installed launcher detects this and tells
-you the fix. The macOS bundle also registers as a viewer for `.fits`, `.fit`, `.fts` and
-`.fz`, so it appears in Finder's **Open With** menu and accepts files dropped on its icon.
+you the fix. The macOS bundle also registers as a viewer for `.fits`, `.fit`, `.fts`, `.fz`
+and `.asdf`, so it appears in Finder's **Open With** menu and accepts files dropped on its icon.
 
 ## Usage
 
@@ -137,6 +139,9 @@ uv run python main.py
 # Open a FITS image or 3D cube directly
 uv run python main.py /path/to/data.fits
 
+# Open a Roman WFI image, or any other ASDF file with image arrays
+uv run python main.py /path/to/r0000101001001001001_0001_wfi01_f158_cal.asdf
+
 # Several files, each in its own window, for side-by-side comparison
 uv run python main.py /path/to/dither1.fits /path/to/dither2.fits
 
@@ -160,6 +165,31 @@ uv run python main.py datacube.fits --collapse-range 100 200
 * **Open File**: `File -> Open...`
 * **Header**: `File -> Edit FITS Header` to inspect or modify header keywords, on any extension.
 * **Window Menu**: lists every open window and groups each window's tool dialogs beneath it, so a Depth Plot can be told from the identically-titled Depth Plot belonging to another cube. **Bring All to Front** raises the set.
+
+### Roman and other ASDF files
+
+`File -> Open...`, the command line, Finder and directory polling all accept ASDF files. They
+were added for Roman WFI products (`_uncal.asdf`, `_cal.asdf`, `_coadd.asdf`), and any ASDF
+file that holds 2D or 3D numeric arrays opens the same way. No Roman software is needed.
+
+* **Extensions**: every 2D or 3D array in the file is listed in the Extension box under its
+  name in the file (`DATA`, `DQ`, `ERR`, `VAR_POISSON`, ...). The array named `data` opens
+  first. An array is read from disk when it is first selected.
+* **Header**: `File -> Edit FITS Header` shows the file's metadata under extension 0, one
+  line per value, named by its place in the file (`meta.instrument.optical_element`). The
+  common ones are also given as FITS keywords (`TELESCOP`, `INSTRUME`, `DETECTOR`, `FILTER`,
+  `DATE-OBS`, `EXPTIME`).
+* **Coordinates**: ASDF stores the WCS as a gwcs object. QuickLook 3 fits a FITS TAN-SIP WCS
+  to it when the file is opened and uses that for the RA/Dec readout, the compass, regions
+  and catalogs. `SIPMXERR` in the extension's header is the largest difference between the
+  fit and the gwcs, in pixels; the fit is refined until it is below 0.01 pixel.
+* **Units**: the unit is shown only when the file states one for the array. Recent Roman
+  files store plain arrays, so their values read "Unknown" and Total DN is not offered.
+* **Large images**: a 2D image of more than 512 MB is shown from the file without being
+  read into memory (see Efficiently Read Large Images under Features). In an ASDF file this works for arrays
+  stored uncompressed or with lz4 compression, which is what the Roman pipeline writes.
+* **Saving**: ASDF files are read, not written. `File -> Save FITS As...` writes a FITS copy
+  with one extension per array, and saving from the Header Editor does the same.
 
 ### Working with Several Cubes
 

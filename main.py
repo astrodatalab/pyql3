@@ -9,7 +9,7 @@ from pyql3.gui.accessibility import install_plain_item_views
 from pyql3.gui.file_open import FileOpenHandler
 from pyql3.gui.window_manager import get_window_manager
 from pyql3.services.crash_log import enable_crash_log
-from pyql3.services.poller import is_fits_path
+from pyql3.services.poller import is_image_path
 # MainWindow is imported inside main(), after the splash screen is shown: that import (astropy,
 # pyqtgraph and the viewer) is most of the launch time. Keep slow imports out of this list.
 
@@ -43,10 +43,10 @@ def install_cli():
 def main():
     parser = argparse.ArgumentParser(description="QuickLook 3")
     parser.add_argument("filenames", nargs="*", metavar="filename",
-                        help="Optional FITS file(s) to load on startup; each opens in its own window")
+                        help="Optional FITS or ASDF file(s) to load on startup; each opens in its own window")
     parser.add_argument("--collapsed", action="store_true", help="Start the app with collapsed view activated (defaults to full cube)")
     parser.add_argument("--collapse-range", nargs=2, type=int, metavar=('ZMIN', 'ZMAX'), help="Start collapsed over the specified range of channels (implies --collapsed)")
-    parser.add_argument("--poll-dir", help="Directory to poll for new FITS files (initializes with the most recent one)")
+    parser.add_argument("--poll-dir", help="Directory to poll for new FITS or ASDF files (initializes with the most recent one)")
     parser.add_argument("--catalog", help="Catalog file (.csv, .txt, .dat, or a FITS table) to load into the Plot Catalog tool on startup")
     parser.add_argument("--catalog-hdu", help="Table extension of a FITS catalog, as an index or EXTNAME (default: the first table extension)")
     parser.add_argument("--regions", help="Region file to draw on startup (.yml QuickLook 3 regions, or a ds9 .reg); the format is detected from the contents")
@@ -111,7 +111,7 @@ def main():
                     # The poller's own test, so the frames it would announce are the ones
                     # considered here: .fts and the compressed forms, in any case (BUGS.md R59).
                     files = [os.path.join(poll_dir, name) for name in names
-                             if is_fits_path(name) and os.path.isfile(os.path.join(poll_dir, name))]
+                             if is_image_path(name) and os.path.isfile(os.path.join(poll_dir, name))]
                     if files:
                         args.filenames = [max(files, key=os.path.getmtime)]
         else:

@@ -299,8 +299,9 @@ class HeaderEditorDialog(QDialog):
                     "the stored data mean. All other changes were applied.",
                 )
 
-            if not self.fits_reader.filepath:
-                # In-memory data: prompt user via main window save_file_as if available
+            if not self.fits_reader.filepath or getattr(self.fits_reader, 'is_asdf', False):
+                # In-memory data, or an ASDF file, which is read and not written: there is
+                # no file to save the header into, so offer Save FITS As.
                 if self.parent() and hasattr(self.parent(), 'save_file_as'):
                     self.parent().save_file_as()
                 else:

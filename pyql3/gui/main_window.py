@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout,
                                QMessageBox, QApplication)
 from PySide6.QtGui import QAction, QActionGroup, QIcon, QKeySequence, QShortcut
 from pyql3.core.fits_reader import FitsReader, NoImageData
+from pyql3.core.lazy_image import LazyImage
 from pyql3.core.header_info import UNKNOWN_UNIT
 from pyql3.gui import colormaps
 from pyql3.gui.dialogs.header_editor import HeaderEditorDialog
@@ -553,17 +554,21 @@ class MainWindow(QMainWindow):
             f"<p><a href='https://github.com/astrodatalab/pyql3'>https://github.com/astrodatalab/pyql3</a></p>"
         )
 
-    FITS_FILE_FILTER = "FITS Files (*.fits *.fit *.fits.gz);;All Files (*)"
+    FITS_FILE_FILTER = "FITS Files (*.fits *.fit *.fts *.fits.gz);;All Files (*)"
+    #: What Open offers. Save offers FITS only: ASDF is read, not written.
+    OPEN_FILE_FILTER = ("FITS and ASDF Files (*.fits *.fit *.fts *.fits.gz *.asdf);;"
+                        "FITS Files (*.fits *.fit *.fts *.fits.gz);;"
+                        "ASDF Files (*.asdf);;All Files (*)")
 
     def open_file(self):
-        filepath, _ = QFileDialog.getOpenFileName(self, "Open FITS File", "", self.FITS_FILE_FILTER)
+        filepath, _ = QFileDialog.getOpenFileName(self, "Open File", "", self.OPEN_FILE_FILTER)
         if filepath:
             self.load_fits(filepath)
 
     def open_file_in_new_window(self):
         """Load a file into a second window, leaving this one as it is."""
         filepath, _ = QFileDialog.getOpenFileName(
-            self, "Open FITS File in New Window", "", self.FITS_FILE_FILTER)
+            self, "Open File in New Window", "", self.OPEN_FILE_FILTER)
         if filepath:
             self.new_window(filepath)
 
@@ -630,6 +635,32 @@ class MainWindow(QMainWindow):
                 # Already destroyed by Qt; nothing left to tidy.
                 pass
 
+    #: The tools that need only the image's geometry, so they work on a large image too.
+    LARGE_IMAGE_TOOLS = frozenset({'_plot_catalog_dialog', '_region_list_dialog',
+                                   '_rotate_dialog'})
+
+    def close_array_tools(self):
+        """Close the open tools that cannot work on a large image (`LARGE_IMAGE_TOOLS`
+        names the ones that can)."""
+        for attr in self.TOOL_DIALOG_ATTRS:
+            dialog = getattr(self, attr, None)
+            if attr in self.LARGE_IMAGE_TOOLS or dialog is None:
+                continue
+            try:
+                dialog.close()
+            except RuntimeError:
+                pass        # already destroyed by Qt
+
+    def tool_unavailable_for_large_image(self):
+        """Say why a tool did not open. A method so that a test can replace the dialog."""
+        QMessageBox.information(
+            self, "Not available for large images",
+            "This image is too large to read into memory, so it is shown from its file a "
+            "region at a time.\n\nThe analysis tools and saving are not available for it yet. "
+            "Panning "
+            "and zooming, scaling and colormaps, the pixel and coordinate readout, regions, "
+            "catalogs and rotation all work.")
+
     def _open_tool(self, attr, factory):
         """Show the tool dialog cached in `attr`, building it with `factory()` when needed.
 
@@ -643,6 +674,11 @@ class MainWindow(QMainWindow):
         to the collector after the dialog is deleted (`BUGS.md` M31). `ArithmeticDialog` is a
         plain `QDialog` and has no `tear_down()`.
         """
+        if self.image_viewer.large_image and attr not in self.LARGE_IMAGE_TOOLS:
+            # These tools work on the image as an array. A large image is read from its
+            # file a region at a time and is never one (`core/lazy_image.py`).
+            self.tool_unavailable_for_large_image()
+            return None
         dialog = getattr(self, attr, None)
         if dialog is not None and not shiboken6.isValid(dialog):
             dialog = None       # destroyed by Qt; treat it as never opened
@@ -661,7 +697,7 @@ class MainWindow(QMainWindow):
 
     def load_fits(self, filepath, ext=None, force=False, show_errors=True,
                   cancel_auto_load=True):
-        """Load and display a FITS file.
+        """Load and display a FITS file, or an ASDF file (`asdf_reader`).
 
         Returns True on success. `show_errors=False` suppresses the error dialog and
         reports failure through the return value instead, which the polling auto-load
@@ -684,6 +720,10 @@ class MainWindow(QMainWindow):
             data = self.fits_reader.get_data()
             header = self.fits_reader.get_header()
             was_total_dn = self.image_viewer.disp_as_dn
+            if isinstance(data, LazyImage):
+                # Before the viewer announces the new plane: an open Statistics or Cut would
+                # be told to recompute on an image that is not an array.
+                self.close_array_tools()
             self.image_viewer.set_data(data, header=header,
                                        reference_header=self.fits_reader.reference_header())
             self.sync_unit_menu(was_total_dn)
@@ -710,12 +750,12 @@ class MainWindow(QMainWindow):
             return True
         except NoImageData:
             if show_errors:
-                QMessageBox.warning(self, "Warning", "No valid data found in FITS file.")
+                QMessageBox.warning(self, "Warning", "No valid data found in file.")
             self._last_load_error = "no image data"
             return False
         except Exception as e:
             if show_errors:
-                QMessageBox.critical(self, "Error", f"Failed to open FITS file:\n{str(e)}")
+                QMessageBox.critical(self, "Error", f"Failed to open file:\n{str(e)}")
             self._last_load_error = str(e)
             return False
 

@@ -6,7 +6,11 @@ from collections import namedtuple
 import numpy as np
 from astropy.io import fits
 
+from pyql3.core import lazy_image
+from pyql3.core.asdf_reader import is_asdf_file
+from pyql3.core.file_types import is_asdf_path
 from pyql3.core.header_info import build_wcs, has_world_axes, states_integration_time
+from pyql3.core.lazy_image import LazyImage, RawBlockSource
 
 
 def _default_file_mode():
@@ -146,6 +150,102 @@ def _encoded_for_writing(hdu, scaling, stored):
     return encoded
 
 
+def open_hdul(filepath):
+    """Open `filepath` as an HDUList: a FITS file, or an ASDF file presented as one
+    (`asdf_reader.open_asdf`). The format is read from the file's first bytes, not its name.
+
+    memmap=False: reading through a mapping of a file the DRP is rewriting under us yields
+    undefined data (and can SIGBUS if it shrinks), and writeto() back to the same path can
+    fail while the mapping is open.
+    """
+    if is_asdf_file(filepath):
+        from pyql3.core.asdf_reader import open_asdf
+        return open_asdf(filepath)
+    return fits.open(filepath, memmap=False)
+
+
+def _fits_large_image(hdul, index):
+    """A `LazyImage` over the data of FITS HDU `index`, or None when it is read whole.
+
+    For a 2-D image of more than `LARGE_IMAGE_BYTES`, stored plainly: an image HDU that is
+    not tile-compressed, in a file that is not gzip- or bzip2-compressed, whose pixels are
+    therefore one block at a known place. Regions are read from that block and scaled by
+    astropy's own `_scale_data`, the function `hdu.data` and `hdu.section` use, so `BSCALE`,
+    `BZERO` (unsigned integers included) and `BLANK` give the values `hdu.data` would.
+
+    Raises OSError when the file ends before the image does, so a frame still being written
+    is refused by `load()` and not found out when it is drawn.
+    """
+    hdu = hdul[index]
+    if type(hdu) not in (fits.PrimaryHDU, fits.ImageHDU) or 'data' in hdu.__dict__:
+        return None
+    shape = _header_shape(hdu.header)
+    try:
+        stored = np.dtype(fits.hdu.image.BITPIX2DTYPE[int(hdu.header['BITPIX'])])
+        info = hdu.fileinfo()
+        if (shape is None or len(shape) != 2
+                or shape[0] * shape[1] * stored.itemsize <= lazy_image.LARGE_IMAGE_BYTES
+                or not info or info.get('datLoc') is None
+                or getattr(info.get('file'), 'compression', None) is not None):
+            return None
+        stored = stored.newbyteorder('>')
+        path = hdul.filename() or info['file'].name
+        decoded = hdu._scale_data(np.zeros((1, 1), stored)).dtype
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None         # not an image this can describe; astropy reads it
+    source = RawBlockSource(path, info['datLoc'], shape, stored)
+    return LazyImage(source, dtype=decoded.newbyteorder('='), decode=hdu._scale_data)
+
+
+def _large_image_at(hdul, index):
+    """The `LazyImage` that stands for the array of HDU `index` when it is too large to
+    read whole, else None. An ASDF extension makes its own
+    (`asdf_reader._LazyImageHDU.large_image`); a FITS HDU's is made here and kept on the
+    HDU list, which `_close_hdul` releases."""
+    hdu = hdul[index]
+    large = getattr(hdu, 'large_image', None)
+    if large is not None:
+        return large()
+    if getattr(hdul, 'source_format', 'fits') != 'fits':
+        return None
+    made = hdul.__dict__.setdefault('_pyql3_large', {})
+    if index not in made:
+        made[index] = _fits_large_image(hdul, index)
+    return made[index]
+
+
+def _close_hdul(hdul):
+    """Close an HDU list and the files its large images are read from."""
+    for image in hdul.__dict__.pop('_pyql3_large', {}).values():
+        if image is not None:
+            image.source.close()
+    hdul.close()
+
+
+def _data_of(hdul, index):
+    """What the viewer is given for an HDU: its array, or a `LazyImage` over it."""
+    large = _large_image_at(hdul, index)
+    return large if large is not None else hdul[index].data
+
+
+def read_image(filepath):
+    """`(data, header)` of the first displayable image in a FITS or ASDF file, for a caller
+    that wants one array and not a reader. Raises `NoImageData` when there is none, and
+    `ValueError` for an image too large to read whole."""
+    hdul = open_hdul(filepath)
+    try:
+        extensions = FitsReader._image_extensions_of(hdul)
+        if not extensions:
+            raise NoImageData(f"No displayable image in {os.path.basename(filepath)}")
+        index = extensions[0][0]
+        if _large_image_at(hdul, index) is not None:
+            raise ValueError(f"The image in {os.path.basename(filepath)} is too large to "
+                             "read into memory.")
+        return hdul[index].data, hdul[index].header.copy()
+    finally:
+        _close_hdul(hdul)
+
+
 def _canonical(path):
     """One spelling per file: absolute, symlinks resolved, case folded where the OS does."""
     return os.path.normcase(os.path.realpath(os.path.abspath(path)))
@@ -201,10 +301,7 @@ class FitsReader:
                  or signature is None
                  or signature != self._file_signature)
         if force or stale:
-            # memmap=False: reading through a mapping of a file the DRP is rewriting under
-            # us yields undefined data (and can SIGBUS if it shrinks), and writeto() back
-            # to the same path can fail while the mapping is open.
-            hdul = fits.open(filepath, memmap=False)
+            hdul = open_hdul(filepath)
         else:
             hdul = self.hdul
 
@@ -213,10 +310,10 @@ class FitsReader:
             scaling = self._scaling if hdul is self.hdul else _integer_scaling_of(hdul)
             image_extensions = self._image_extensions_of(hdul)
             if ext is not None:
-                data = hdul[ext].data
+                data = _data_of(hdul, ext)
             elif image_extensions:
                 ext = image_extensions[0][0]
-                data = hdul[ext].data
+                data = _data_of(hdul, ext)
             else:
                 ext, data = 0, None
             header = hdul[ext].header if data is not None else hdul[0].header
@@ -226,7 +323,7 @@ class FitsReader:
                 raise NoImageData(f"No displayable image in {os.path.basename(filepath)}")
         except BaseException:
             if hdul is not self.hdul:
-                hdul.close()
+                _close_hdul(hdul)
             raise
 
         if hdul is not self.hdul:
@@ -284,6 +381,12 @@ class FitsReader:
             return None
         return self.hdul[0].header
 
+    @property
+    def is_asdf(self):
+        """True when the file held was read from ASDF. Its headers were built by
+        `asdf_reader`, and it can be saved only as a FITS copy under another name."""
+        return getattr(self.hdul, 'source_format', 'fits') == 'asdf'
+
     def holds_current_copy(self, path):
         """True if `path` is the file this reader holds and it is unchanged on disk.
 
@@ -308,7 +411,7 @@ class FitsReader:
         Editor edited one and Save wrote the other (R23).
         """
         if self.hdul:
-            self.hdul.close()
+            _close_hdul(self.hdul)
 
         if header is not None and data is not None and np.asarray(data).dtype.kind == 'f':
             # FITS defines BLANK for integer data only, and an integer operand's header has
@@ -504,7 +607,21 @@ class FitsReader:
         if not save_path:
             raise ValueError("No output path given and no current file path is known.")
 
+        if is_asdf_path(save_path) or (self.is_asdf and self.filepath is not None
+                                       and _canonical(save_path) == _canonical(self.filepath)):
+            # What is written is FITS. Under the ASDF file's name it would replace the
+            # original with a file no ASDF reader opens.
+            raise ValueError(
+                "QuickLook 3 reads ASDF files but does not write them. Nothing was saved. "
+                "Use Save FITS As to write a FITS copy under another name.")
+
         hdul = self.hdul
+
+        if any(_large_image_at(hdul, index) is not None for index in range(len(hdul))):
+            # Writing reads every array whole, which is what a large image is spared.
+            raise ValueError(
+                "This file holds an image too large to read into memory, and saving "
+                "rewrites the whole file. Nothing was saved.")
 
         # Materialise before dropping the handle: with memmap off these become real arrays
         # that stay valid after close(), which lazily-loaded HDUs would not.
@@ -531,7 +648,7 @@ class FitsReader:
             for idx, hdu in enumerate(hdul)])
 
         try:
-            hdul.close()
+            _close_hdul(hdul)
         except Exception:
             pass
 
@@ -578,7 +695,7 @@ class FitsReader:
     def close(self):
         """Closes the FITS file handle."""
         if self.hdul is not None:
-            self.hdul.close()
+            _close_hdul(self.hdul)
             self.hdul = None
             self.data = None
             self.header = None

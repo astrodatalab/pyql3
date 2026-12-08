@@ -128,6 +128,24 @@ jobs:
           if not found_regions:
               print('ERROR: No compiled regions/_geometry extensions found in dist build artifact!')
               sys.exit(1)
+          # ASDF (Roman) support. asdf finds its converters and schemas through entry points, so a
+          # build without a package's metadata opens the file and silently leaves out the WCS (gwcs,
+          # asdf_astropy) or fails on every file (asdf). lz4 is the compression Roman arrays use.
+          def bundled(pattern):
+              return list(dist_dir.glob('**/' + pattern))
+          missing_asdf = [name for name, pattern in (
+              ('asdf entry points', 'asdf-*.dist-info/entry_points.txt'),
+              ('asdf_astropy entry points', 'asdf_astropy-*.dist-info/entry_points.txt'),
+              ('gwcs entry points', 'gwcs-*.dist-info/entry_points.txt'),
+              ('asdf_standard schemas', 'asdf_standard/resources/**/*.yaml'),
+              ('asdf_wcs_schemas schemas', 'asdf_wcs_schemas/resources/**/*.yaml'),
+              ('asdf_transform_schemas schemas', 'asdf_transform_schemas/resources/**/*.yaml'),
+          ) if not bundled(pattern)]
+          if not [p for p in bundled('lz4/block/*') if p.suffix in importlib.machinery.EXTENSION_SUFFIXES]:
+              missing_asdf.append('compiled lz4.block extension')
+          if missing_asdf:
+              print('ERROR: ASDF support missing from dist build artifact:', missing_asdf)
+              sys.exit(1)
           print('ALL PACKAGED ASSETS VERIFIED SUCCESSFULLY IN DIST BUILD!')
           "
 

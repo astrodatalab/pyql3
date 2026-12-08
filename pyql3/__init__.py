@@ -34,18 +34,21 @@ def _determine_version():
         except Exception:
             pass
 
-    # 2. Try installed package metadata via importlib.metadata
-    try:
-        import importlib.metadata
-        return importlib.metadata.version("pyql3")
-    except Exception:
-        pass
-
-    # 3. Fallback to static _version.py if present
+    # 2. The version file: setuptools_scm writes it on install, and QuickLook3.spec writes the
+    #    version being built into it for a bundle. It outranks the package metadata because a
+    #    bundle carries the metadata of whatever the last `uv sync` installed, which can be
+    #    several releases old.
     try:
         from ._version import version
         return version
     except ImportError:
+        pass
+
+    # 3. Installed package metadata
+    try:
+        import importlib.metadata
+        return importlib.metadata.version("pyql3")
+    except Exception:
         return "unknown"
 
 __version__ = _determine_version()

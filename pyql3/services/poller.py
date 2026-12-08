@@ -1,4 +1,4 @@
-"""Watch a directory for new FITS files and announce them once they are complete.
+"""Watch a directory for new FITS and ASDF files and announce them once they are complete.
 
 Why this polls instead of using filesystem notifications
 --------------------------------------------------------
@@ -35,6 +35,8 @@ import os
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers.polling import PollingObserver
 from PySide6.QtCore import QObject, QTimer, Signal
+
+from pyql3.core.file_types import is_asdf_path
 
 #: Seconds between directory scans and between settle checks.
 DEFAULT_POLL_INTERVAL = 2.0
@@ -97,6 +99,13 @@ def is_fits_path(path):
     return name.lower().endswith(FITS_SUFFIXES)
 
 
+def is_image_path(path):
+    """True for a file the viewer opens by name: a FITS file (`is_fits_path`) or an ASDF
+    file. This is the test for what a watched directory announces; `is_fits_path` stays the
+    test for a name FITS can be saved under."""
+    return is_fits_path(path) or is_asdf_path(path)
+
+
 class FITSFileHandler(FileSystemEventHandler):
     """Feeds candidate paths to the poller. Runs on the observer's thread."""
 
@@ -105,7 +114,7 @@ class FITSFileHandler(FileSystemEventHandler):
         self.callback = callback
 
     def _consider(self, path, is_directory):
-        if not is_directory and is_fits_path(path):
+        if not is_directory and is_image_path(path):
             self.callback(path)
 
     def on_created(self, event):
@@ -255,7 +264,7 @@ class DirectoryPoller(QObject):
         that "the poller never touches a non-FITS file or one of our own temp files"
         holds at the single point where candidates enter, whatever calls it.
         """
-        if not is_fits_path(path):
+        if not is_image_path(path):
             return
         self._pending.setdefault(path, [None, 0])
 

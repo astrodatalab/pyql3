@@ -12,6 +12,18 @@ import pyql3
 release = re.match(r"\d+(\.\d+){0,2}", pyql3.__version__)
 release = release.group(0) if release else "0.0.0"
 
+# The version the bundle itself reports (the About box, ~/.pyql3/crash.log, the files it writes).
+# A bundle has no .git, so `pyql3.__version__` there is read from pyql3/_version.py, which
+# setuptools_scm writes only when the package is installed: a build on a machine whose last
+# `uv sync` was some commits ago shipped that older version. Here, in the checkout,
+# `pyql3.__version__` is the version being built, so it is written out before PyInstaller
+# collects the module. The file is generated and ignored by git.
+if pyql3.__version__ != "unknown":
+    with open("pyql3/_version.py", "w", encoding="utf-8") as version_file:
+        version_file.write(
+            "# Written by QuickLook3.spec for the bundle; setuptools_scm rewrites it on install.\n"
+            f"__version__ = version = {pyql3.__version__!r}\n")
+
 datas = [
     ('pyql3/icon.png', 'pyql3'),
     ('pyql3/data', 'pyql3/data'),
@@ -24,6 +36,17 @@ datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 # PyInstaller does not find from the imports alone; the build verification greps for them.
 tmp_ret = collect_all('regions')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
+# ASDF files (Roman). asdf finds its converters and schemas through entry points, so each of
+# these needs its metadata (the entry points), its schema files and the modules the entry
+# points name, none of which the imports in pyql3 lead to. `lz4` is imported by asdf only
+# when a file's arrays are compressed with it, as Roman's are. Their test modules are left
+# out. The build verification looks for the schemas and the entry points.
+for package in ('asdf', 'asdf_astropy', 'asdf_standard', 'asdf_transform_schemas',
+                'asdf_wcs_schemas', 'asdf_coordinates_schemas', 'gwcs', 'lz4'):
+    tmp_ret = collect_all(
+        package, filter_submodules=lambda name: 'tests' not in name.split('.')
+        and '_tests' not in name.split('.'))
+    datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
 
 a = Analysis(
@@ -96,6 +119,12 @@ app = BUNDLE(
                 'CFBundleTypeExtensions': ['fits', 'fit', 'fts', 'fz'],
                 # Alternate, not Owner: astronomers usually have another FITS viewer
                 # installed and it should not be displaced without being asked.
+                'LSHandlerRank': 'Alternate',
+            },
+            {
+                'CFBundleTypeName': 'ASDF File',
+                'CFBundleTypeRole': 'Viewer',
+                'CFBundleTypeExtensions': ['asdf'],
                 'LSHandlerRank': 'Alternate',
             },
         ],

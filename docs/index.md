@@ -48,8 +48,8 @@ Download the standalone compiled application for your operating system below. No
     The dialog shows exactly where the command will be installed and how to remove it
     again (`rm` the one file it creates), and nothing is written until you agree.
 
-    The bundle also registers as a viewer for `.fits`, `.fit`, `.fts` and `.fz`, so
-    QuickLook 3 shows up in Finder's **Open With** menu.
+    The bundle also registers as a viewer for `.fits`, `.fit`, `.fts`, `.fz` and
+    `.asdf`, so QuickLook 3 shows up in Finder's **Open With** menu.
 
     One ordering note: open the app from Finder at least once (or run the `xattr -cr` command
     above) before using `quicklook3`. macOS kills a freshly downloaded, quarantined app with no
@@ -77,6 +77,7 @@ Download the standalone compiled application for your operating system below. No
 * **Analysis Tools:** Features built-in region cuts (horizontal, vertical, arbitrary lines), SNR estimates, Encircled Energy plots, 2D Peak Fitting, and Catalog Plotting.
 * **ds9-Style Regions:** Draw circles, boxes, arrows and text over the image, edit them from a properties dialog or a table, and save or load them as readable YAML or ds9 `.reg` files.
 * **Several Cubes at Once:** Open as many windows as you like (**File ➔ New Window**, or one per file on the command line). Each window has its own scaling, colormap and analysis tools, so two cubes can be compared side by side.
+* **ASDF and Roman WFI Images:** Open ASDF files as well as FITS. Each image array of a Roman product (`data`, `dq`, `err`, ...) is an extension, the metadata is shown as a header, and the file's gwcs gives the RA/Dec readout.
 * **Live File Polling:** Monitor a directory for incoming data files and automatically load them in real-time.
 
 ---

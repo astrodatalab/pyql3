@@ -10,6 +10,7 @@ This document outlines key technical details, architectural decisions, and testi
 pyql3/
 ├── core/
 │   ├── fits_reader.py        # FITS loading, WCS extraction, and multi-HDU management
+│   ├── asdf_reader.py        # An ASDF file presented as an HDUList (Roman WFI products)
 │   ├── coords.py             # orig <-> display mapping, and the pixel conventions
 │   ├── sky.py                # CelestialMap: the 2 celestial axes of any WCS
 │   ├── regions_model.py      # Circle/Box/Arrow/Text dataclasses + RegionList (no Qt)
@@ -124,6 +125,104 @@ auto-load of a frame still arriving the window goes on acting on the file it dis
     `writeto()` back to the same path can fail while a mapping is open. The consequence for
     new code: **never probe `hdu.data` to inspect an extension** — that reads it into
     memory. Test the header instead, as `FitsReader._is_displayable()` does.
+
+### ASDF Files
+
+`fits_reader.open_hdul()` reads a file's first bytes and, for an ASDF file, returns
+`asdf_reader.open_asdf(path)` in place of `fits.open()`: an `AsdfHDUList` with a header-only
+primary HDU holding the metadata and one image extension per 2-D or 3-D numeric array in the
+tree. Everything downstream of `FitsReader` therefore sees FITS headers and needs no ASDF
+case. What differs from a FITS file:
+
+- **Never ask an unread asdf array for anything but `shape` and `dtype`.** asdf's
+  `NDArrayType` forwards every other attribute to the array, reading its block first, and
+  `hasattr` counts: probing each node for `.unit` read all sixteen arrays of a Roman file
+  when it was opened. `asdf_reader._is_unread()` is the guard.
+- **Arrays are read on first use.** Each extension is a `_LazyImageHDU` whose header states
+  `NAXISn` and `BITPIX` from the array's description, so listing the extensions and matching
+  them by shape reads no data. The list holds the ASDF file open until `close()`.
+- **The WCS is a fit.** `gwcs.WCS.to_fits_sip()` is fitted once, at open, over the science
+  array (`data`, else the first array), and its cards are written into every 2-D extension of
+  that shape. `SIPMXERR` and `SIPIVERR` state the residuals. A gwcs that is not a 2-D celestial
+  WCS gives no WCS and a COMMENT in the primary header saying why.
+- **`BUNIT` is written only for an array stored as a quantity**, so nothing is inferred.
+  `EXPTIME` comes from `meta.exposure.effective_exposure_time` and is in the primary header,
+  from which an extension borrows it as an OSIRIS extension does.
+- **Roman tags are not resolved.** No Roman package is installed, so `asdf` returns a Roman
+  node as a plain dict (and warns, which `open_asdf` silences). That is all the reader uses,
+  and it keeps the reader independent of the datamodel version a file was written with.
+- **ASDF is never written.** `FitsReader.save()` refuses the ASDF file's own path and any
+  `.asdf` name; to another name it writes FITS. `FitsReader.is_asdf` is what the Header Editor
+  checks to offer Save FITS As in place of an in-place save.
+- `gwcs` and `lz4` are imported only when an ASDF file is opened (`asdf` inside
+  `open_asdf`, which brings in the rest), and `core/file_types.py` holds the name test the
+  poller needs, so `main.py` imports none of them before the splash screen. `asdf` itself
+  is imported earlier, by `astropy.table`, which does so whenever asdf-astropy is installed.
+
+### Large Images
+
+A 2-D image of more than `lazy_image.LARGE_IMAGE_BYTES` (512 MiB; the
+`PYQL3_LARGE_IMAGE_MB` environment variable overrides it) is never read whole, in an ASDF
+file or in a plain FITS one. Roman images
+run from 1 to 100 GB, and the ordinary display path costs about three times the array in
+memory.
+
+- **`core/lazy_image.py`** (no Qt). `LazyImage` stands where the viewer otherwise holds an
+  array: it has `shape`, `dtype`, `T`, `flipped()`, `rot90()` and `* factor`, none of which
+  read anything, and slicing it reads only the pixels asked for, at the stride asked for.
+  Reads come from a source: `Lz4BlockSource` for an lz4-compressed block, which is what
+  `roman_datamodels` writes by default, and `RawBlockSource` for an uncompressed one. asdf
+  writes lz4 as independent chunks of 4 MiB of pixels, each with its length in front, so the
+  chunks holding a region are found and decompressed on their own (in parallel when there are
+  several). asdf has no call for that, so the chunk index is ours, and
+  `asdf_reader._region_source()` finds the block through asdf's private block list. Anything
+  unexpected there, and any other storage (zlib, bzip2, a strided or masked array), means the
+  array is read whole as before. Uncompressed blocks are read with seek and read, not a memory
+  map, for the reason FITS files are opened with `memmap=False`.
+- **The reader.** `fits_reader._large_image_at(hdul, index)` returns the `LazyImage` for an
+  HDU, and `FitsReader.load()` hands that to the viewer in place of `hdu.data`
+  (`_data_of`). An ASDF extension makes its own (`_LazyImageHDU.large_image()`). `save()`
+  and `read_image()` refuse such a file: both would read every array whole. For a FITS file
+  that includes Save Header, which rewrites the file.
+- **FITS.** `fits_reader._fits_large_image()` covers an image HDU that is not
+  tile-compressed, in a file that is not gzip- or bzip2-compressed: its pixels are one block
+  at `hdu.fileinfo()['datLoc']`, read by `RawBlockSource`. Each region is scaled by astropy's
+  own `hdu._scale_data`, the function behind `hdu.data` and `hdu.section`, so `BSCALE`,
+  `BZERO` (unsigned integers included) and `BLANK` give the values and the type `hdu.data`
+  would; `tests/test_large_image.py` checks that for each pixel type. The `LazyImage`s are
+  kept on the HDU list and closed by `_close_hdul()`, which is what every close of an HDU
+  list in `fits_reader.py` must go through. A gzipped file, a tile-compressed image and a
+  cube are read whole, as before.
+- **A file still being written.** `load()` reads no pixel of a large image, so nothing in it
+  would fail on a half-written file. `RawBlockSource` therefore compares the file's length
+  with the image's when it is built, and the lz4 index must add up to the array, so the load
+  is refused before the reader lets go of the file it holds (R12).
+- **The viewer.** `raw_data`, `transposed_data` and `display_data` are then `LazyImage`s
+  (`ImageViewer.large_image` is True). `update_image_display()` reads an overview, every n-th
+  pixel with the longer side within `OVERVIEW_SIDE` (2048) samples, works out the levels and
+  the scaling from it, and gives it to the ImageItem. The overview is read again only when the
+  data, the orientation or the Total DN factor changes. `DETAIL_DELAY_MS` after the view last
+  moved, `update_detail()` reads a tile for the region in view, at one sample per screen
+  pixel or full resolution, whichever is coarser, and shows it over the overview. The tile is
+  rendered by `_to_rendered`, the function the overview was rendered with.
+- **The ImageItem's coordinates stay full-resolution display pixels**
+  (`gui/viewers/large_image_item.py`). Regions, catalog markers and the view rotation are in
+  the ImageItem's coordinates and inherit its transform, so the overview is stretched inside
+  `paint`, never by a transform on the item, and `width()` / `height()` report the full
+  image. The tile is a child ImageItem with its own transform.
+- **Tools.** A tool that computes on the image as an array cannot run.
+  `MainWindow.LARGE_IMAGE_TOOLS` names the ones that need only geometry (regions, Plot
+  Catalog, Rotate); `_open_tool()` refuses the rest with a message, and `load_fits()` closes
+  any that are open before a large image is announced. `np.asarray()` of a `LazyImage`
+  raises `ImageTooLarge`, so a tool that slips through fails at once and does not read
+  100 GB. To make a tool work, have it slice the region it needs from `display_data`.
+- **Not done:** the reads run on the GUI thread (a tile takes 10 to 100 ms on a local disk;
+  the first overview of a very large file is the slow one), and cubes, gzipped FITS and
+  tile-compressed FITS are not covered.
+
+Packaging: asdf finds its converters and schemas through entry points, so `QuickLook3.spec`
+runs `collect_all` on `asdf`, `asdf_astropy`, `gwcs`, the four schema packages and `lz4`
+(the compression Roman files use).
 
 **A save writes integer images back as the integers the file stores.** astropy reads an integer
 image as floats when its integers are scaled (`BSCALE`/`BZERO` other than 1/0) or when it has a
@@ -275,6 +374,9 @@ swallows `print` and does not support `--pdb`.
 Every test touches Qt, so on a headless machine prefix with `QT_QPA_PLATFORM=offscreen`.
 
 ### Test Organization (`tests/`)
+- `tests/test_lazy_image.py`: every `LazyImage` read (slices, strides, flips, rotations, big-endian data) against the same indexing in numpy, for lz4 and uncompressed blocks; that a region reads only the chunks it touches.
+- `tests/test_large_image.py`: a large image, ASDF and FITS, in the window: the overview's extent, the tile at several zooms and orientations, scaling and levels, the refused tools and the refused save.
+- `tests/test_asdf.py`: ASDF files with a Roman layout: the extensions, the metadata header, the accuracy of the fitted WCS, the refusal to write ASDF, and the window, Header Editor, Arithmetic tool and poller on such a file.
 - `tests/test_fits_reader.py`: FITS loading, WCS extraction, multi-extension headers, in-place reload/staleness, and OSIRIS axis mapping.
 - `tests/test_header_info.py`: The Qt-free integration-time rules in `pyql3/core/header_info.py` behind the Total DN multiplier — `TRUITIME` over a millisecond `ITIME`, `EXPTIME` as the last fallback, zero and missing keywords, and `COADDS` — and `data_unit()`, which reads `BUNIT` to decide the unit label and whether Total DN applies.
 - `tests/test_image_viewer.py`: `raw_data` / `transposed_data` / `display_data` separation, view rotations, display scaling, colormaps, and z-slice plane accessors.

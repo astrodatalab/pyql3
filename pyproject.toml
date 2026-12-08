@@ -9,7 +9,11 @@ description = "QuickLook 3 is a modern, high-performance Python/Qt-based applica
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "asdf>=6.0.0",
+    "asdf-astropy>=0.12.0",
     "astropy>=8.0.1",
+    "gwcs>=1.0.3",
+    "lz4>=4.4.5",
     "numpy>=2.5.1",
     "photutils>=3.0.0",
     "pydantic>=2.13.4",

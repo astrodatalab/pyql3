@@ -4,6 +4,9 @@ from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QPushButton, Q
                                QDoubleSpinBox, QMessageBox, QGroupBox)
 from astropy.io import fits
 
+from pyql3.core.asdf_reader import is_asdf_file
+from pyql3.core.fits_reader import read_image
+
 class ArithmeticDialog(QDialog):
     def __init__(self, parent=None, image_viewer=None):
         super().__init__(parent)
@@ -143,7 +146,9 @@ class ArithmeticDialog(QDialog):
         self.spin2.setEnabled(id2 == 2)
         
     def browse_file(self, target_lineedit):
-        filepath, _ = QFileDialog.getOpenFileName(self, "Open FITS File", "", "FITS Files (*.fits *.fit *.fits.gz);;All Files (*)")
+        filepath, _ = QFileDialog.getOpenFileName(
+            self, "Open File", "",
+            "FITS and ASDF Files (*.fits *.fit *.fts *.fits.gz *.asdf);;All Files (*)")
         if filepath:
             target_lineedit.setText(filepath)
             
@@ -157,7 +162,10 @@ class ArithmeticDialog(QDialog):
             path = txt_box.text()
             if not path:
                 raise ValueError("No file selected.")
-            data, header = fits.getdata(path, header=True)
+            if is_asdf_file(path):
+                data, header = read_image(path)
+            else:
+                data, header = fits.getdata(path, header=True)
             import os
             return data.astype(float), header, os.path.basename(path)
         elif bg_id == 2: # Number

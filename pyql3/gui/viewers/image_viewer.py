@@ -2,7 +2,7 @@ import pyqtgraph as pg
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QLineEdit, QComboBox, 
                                QRadioButton, QGroupBox, QSlider, QFrame,
                                QButtonGroup, QTabWidget, QStyle, QStyleOptionSlider)
-from PySide6.QtCore import Qt, Signal, QEvent, QPointF
+from PySide6.QtCore import Qt, Signal, QEvent, QPointF, QTimer
 from PySide6.QtGui import QIntValidator, QTransform
 import numpy as np
 from astropy.coordinates import SkyCoord
@@ -13,7 +13,17 @@ from pyql3.core.header_info import (UNKNOWN_UNIT, build_wcs, data_keywords, data
                                     default_axes, has_world_axes, header_value_scale,
                                     in_microns, spectral_axis, spectral_unit, stated_unit,
                                     total_dn_multiplier, unit_name, world_axis_label)
+from pyql3.core.lazy_image import LazyImage
 from pyql3.gui import colormaps, plot_export
+from pyql3.gui.viewers.large_image_item import ViewerImageItem
+
+#: How long the view has to hold still before the full-resolution tile of a large image is
+#: read for it, in ms. A pan or a wheel zoom changes the range many times a second.
+DETAIL_DELAY_MS = 120
+
+#: The tile is read this much wider than the view on every side, as a fraction of the
+#: view, so a short pan stays inside it.
+DETAIL_MARGIN = 0.25
 
 def _finite(*values):
     """True when every value is a real number worth putting in a coordinate readout.
@@ -106,7 +116,17 @@ class ImageViewer(QWidget):
         self.layout.setContentsMargins(0, 0, 0, 0)
         
         # Top: The Image View
-        self.imv = pg.ImageView()
+        # An ImageView given its item sets the item's image at once and refuses None, so the
+        # item starts with a placeholder, which is cleared before anything is shown.
+        image_item = ViewerImageItem()
+        image_item.setImage(np.zeros((1, 1), np.float32))
+        self.imv = pg.ImageView(imageItem=image_item)
+        self.imv.clear()
+        self._detail_timer = QTimer(self)
+        self._detail_timer.setSingleShot(True)
+        self._detail_timer.setInterval(DETAIL_DELAY_MS)
+        self._detail_timer.timeout.connect(self.update_detail)
+        self._overview = None
         self.imv.ui.histogram.hide()
         # The colorbar's ticks are positions in the rendered values; label them with the data
         # values those positions stand for (R65). `update_image_display` sets the inverse.
@@ -145,6 +165,7 @@ class ImageViewer(QWidget):
         view = self.imv.getView()
         view.scene().sigMouseClicked.connect(self.on_view_clicked)
         view.sigRangeChanged.connect(self.on_view_range_changed)
+        view.sigRangeChanged.connect(self._schedule_detail)
         if hasattr(view, 'menu') and view.menu is not None:
             view.menu.addSeparator()
             act_depth = view.menu.addAction("Depth Plot...")
@@ -558,6 +579,10 @@ class ImageViewer(QWidget):
         if arr is None:
             return None
         k = self.rot_angle // 90
+        if isinstance(arr, LazyImage):
+            if self.flip:
+                arr = arr.flipped(0)    # flip X
+            return arr.rot90(k)
         if arr.ndim == 3:
             if self.flip:
                 arr = np.flip(arr, axis=1)  # flip X
@@ -860,7 +885,10 @@ class ImageViewer(QWidget):
             self._plane_all_invalid = False
             return self._plane_all_invalid
         plane = data
-        if plane.ndim == 3:
+        if isinstance(plane, LazyImage):
+            # Judged on the overview, the only part of a large image that has been read
+            plane = self._overview[1] if self._overview is not None else np.zeros((1, 1))
+        elif plane.ndim == 3:
             plane = plane[int(np.clip(self.current_z(), 0, plane.shape[0] - 1))]
         self._plane_all_invalid = not bool(np.isfinite(plane).any())
         return self._plane_all_invalid
@@ -1504,11 +1532,14 @@ class ImageViewer(QWidget):
         self.raw_data = None
         self.transposed_data = None
         self.display_data = None
+        self._overview = None
+        self._detail_timer.stop()
         self.header = None
         self.wcs_header = None
         self.data_keywords = None
         self.wcs = None
         try:
+            self.imv.getImageItem().set_full_size(None)
             self.imv.clear()
         except RuntimeError:
             # Qt is already tearing the widget down; there is nothing left to clear.
@@ -2088,12 +2119,21 @@ class ImageViewer(QWidget):
         is_new = getattr(self, '_is_new_data', False) or reset_view
         self._is_new_data = False
 
+        # What the levels and the rendering are worked out from: the plane itself, or for a
+        # large image its overview, every `overview_step`-th pixel of it.
+        large = isinstance(self.display_data, LazyImage)
+        if large:
+            reference, overview_step = self._large_overview()
+        else:
+            reference, overview_step = self.display_data, 1
+            self._overview = None
+
         try:
             if use_manual_levels:
                 vmin = float(self.txt_min.text())
                 vmax = float(self.txt_max.text())
             else:
-                valid_data = self.display_data[~np.isnan(self.display_data)]
+                valid_data = reference[~np.isnan(reference)]
                 if valid_data.size > 0:
                     sample = valid_data[::4] if valid_data.size > 10000 else valid_data
                     vmin = np.percentile(sample, 1)
@@ -2116,50 +2156,53 @@ class ImageViewer(QWidget):
             
         # Integer FITS data (BITPIX 16/32) must be promoted before scaling: HistEq
         # normalizes into [0, 1) and Negative wraps for unsigned dtypes.
-        base = self.display_data
-        if not np.issubdtype(base.dtype, np.floating):
-            base = base.astype(np.result_type(base.dtype, np.float32), copy=False)
+        base = self._render_base(reference)
 
         scale_type = self.combo_scale.currentText()
         # What the colorbar needs to turn a rendered value back into a data value (R65)
         inverse = None
+        # `to_rendered` turns data values into the values the ImageItem is given. It is kept
+        # so that the tile of a large image is rendered exactly as its overview was.
         if scale_type == "Linear":
-            render_data = base
+            to_rendered = lambda a: a
             render_vmin, render_vmax = vmin, vmax
         elif scale_type == "Negative":
-            render_data = -base
+            to_rendered = lambda a: -a
             render_vmin, render_vmax = -vmax, -vmin
             inverse = lambda r: -r
         elif scale_type == "Logarithmic":
-            render_data = np.log10(np.clip(base - vmin + 1, 1, None))
+            to_rendered = lambda a, lo=vmin: np.log10(np.clip(a - lo + 1, 1, None))
             render_vmin, render_vmax = 0.0, np.log10(max(1.0, vmax - vmin + 1))
             inverse = lambda r, lo=vmin: 10.0 ** r + lo - 1.0
         elif scale_type == "Sqrt":
-            render_data = np.sqrt(np.clip(base - vmin, 0, None))
+            to_rendered = lambda a, lo=vmin: np.sqrt(np.clip(a - lo, 0, None))
             render_vmin, render_vmax = 0.0, np.sqrt(max(0.0, vmax - vmin))
             inverse = lambda r, lo=vmin: r ** 2 + lo
         elif scale_type == "AsinH":
             noise = (vmax - vmin) / 100.0 if vmax > vmin else 1.0
-            render_data = np.arcsinh((base - vmin) / noise)
+            to_rendered = lambda a, lo=vmin, n=noise: np.arcsinh((a - lo) / n)
             render_vmin, render_vmax = 0.0, np.arcsinh((vmax - vmin) / noise)
             inverse = lambda r, lo=vmin, n=noise: np.sinh(r) * n + lo
         elif scale_type == "HistEq":
-            valid_mask = ~np.isnan(base)
-            valid_data = base[valid_mask]
-            sample = valid_data
+            sample = base[~np.isnan(base)]
             if sample.size > 50000:
                 # Seeded, so the colorbar's labels, which come from this sample, repeat
                 sample = np.random.default_rng(0).choice(sample, 50000)
             sorted_flat = np.sort(sample)
 
-            render_data = np.zeros(base.shape, dtype=base.dtype)
-            if sorted_flat.size > 0:
-                render_data[valid_mask] = np.searchsorted(sorted_flat, valid_data) / float(sorted_flat.size)
+            def to_rendered(a, ordered=sorted_flat):
+                rendered = np.zeros(a.shape, dtype=a.dtype)
+                if ordered.size > 0:
+                    valid = ~np.isnan(a)
+                    rendered[valid] = np.searchsorted(ordered, a[valid]) / float(ordered.size)
+                return rendered
             render_vmin, render_vmax = 0.0, 1.0
             if sorted_flat.size > 0:
                 # The rendered value is a rank as a fraction of the sample
                 ranks = np.arange(sorted_flat.size) / float(sorted_flat.size)
                 inverse = lambda r, k=ranks, v=sorted_flat: np.interp(r, k, v)
+        render_data = to_rendered(base)
+        self._to_rendered = to_rendered
         self._colorbar_inverse = inverse
         # Only these two are not defined past the levels (see `_colorbar_tick_strings`)
         self._colorbar_domain = ((render_vmin, render_vmax)
@@ -2189,6 +2232,12 @@ class ImageViewer(QWidget):
                 and hasattr(self, 'radio_slice') and self.radio_slice.isChecked():
             set_index = self.slider_slice.value()
 
+        # Before the image is set, so the ImageItem reports the full image's extent from the
+        # first autoRange on. The tile is of the previous rendering, so it goes.
+        item = self.imv.getImageItem()
+        item.clear_detail()
+        item.set_full_size(self.display_data.shape if large else None, overview_step)
+
         prev_sync = self._syncing_slice
         self._syncing_slice = True
         try:
@@ -2211,6 +2260,107 @@ class ImageViewer(QWidget):
             self._set_view_transform()
         elif getattr(self, 'show_pa', False):
             self.toggle_position_angle(True)
+        self._schedule_detail()
+
+    # ------------------------------------------------------------- large images
+
+    @property
+    def large_image(self):
+        """True while the image shown is read from its file a region at a time
+        (`core/lazy_image.py`): `raw_data`, `transposed_data` and `display_data` are then
+        `LazyImage`s, not arrays, and only slicing them is cheap."""
+        return isinstance(self.display_data, LazyImage)
+
+    @staticmethod
+    def _render_base(values):
+        """`values` as floats: integer data are promoted before scaling, because HistEq
+        normalizes into [0, 1) and Negative wraps for unsigned dtypes."""
+        if not np.issubdtype(values.dtype, np.floating):
+            values = values.astype(np.result_type(values.dtype, np.float32), copy=False)
+        return values
+
+    def _large_overview(self):
+        """`(overview, step)` of the large image on screen, oriented like `display_data`.
+
+        Read again only when the data, the orientation or the Total DN factor changes: for
+        a 100 GB image it is the slowest read there is, and a change of scaling, levels or
+        colours needs the same pixels.
+        """
+        key = (self.data_generation, self.flip, self.rot_angle, self.data_multiplier)
+        if self._overview is None or self._overview[0] != key:
+            overview, step = self.display_data.overview()
+            self._overview = (key, overview, step)
+        return self._overview[1], self._overview[2]
+
+    def _schedule_detail(self, *args):
+        if self.large_image:
+            self._detail_timer.start()
+
+    def _visible_item_rect(self):
+        """The part of the ImageItem's plane the view shows, in the item's coordinates:
+        the bounding box of the view when it is rotated.
+
+        The ViewBox's `viewRect()` is in the coordinates of the item's parent, so Qt maps it.
+        pyqtgraph's `GraphicsItem.viewRect()` answers from a cached transform that was still
+        the previous range's after a `setRange`.
+        """
+        view = self.imv.getView()
+        return self.imv.getImageItem().mapRectFromParent(view.viewRect()).normalized()
+
+    def detail_request(self):
+        """`(x0, y0, x1, y1, step)` of the tile the current view needs, in display pixels,
+        or None when the overview already has every pixel the screen can show.
+
+        `step` is how many image pixels one screen pixel covers, rounded down, so the tile
+        never has fewer samples than the screen has pixels. The window is the view grown by
+        `DETAIL_MARGIN`, clipped to the image and started on a multiple of `step`, so tiles
+        read at one zoom share a sampling grid.
+        """
+        if not self.large_image or self._overview is None:
+            return None
+        view = self.imv.getView()
+        if view.width() <= 0 or view.height() <= 0:
+            return None
+        visible = self._visible_item_rect()
+        nx, ny = self.display_data.shape
+        step = max(1, int(min(visible.width() / view.width(),
+                              visible.height() / view.height())))
+        if step >= self._overview[2]:
+            return None
+        grow_x, grow_y = visible.width() * DETAIL_MARGIN, visible.height() * DETAIL_MARGIN
+        x0 = max(0, int(np.floor(visible.left() - grow_x))) // step * step
+        y0 = max(0, int(np.floor(visible.top() - grow_y))) // step * step
+        x1 = min(nx, int(np.ceil(visible.right() + grow_x)))
+        y1 = min(ny, int(np.ceil(visible.bottom() + grow_y)))
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return x0, y0, x1, y1, step
+
+    def update_detail(self):
+        """Read and show the tile for the current view, unless the one shown covers it."""
+        item = self.imv.getImageItem()
+        request = self.detail_request()
+        if request is None:
+            item.clear_detail()
+            return
+        x0, y0, x1, y1, step = request
+        shown = item.detail_window
+        if shown is not None and shown[4] == step:
+            # Without the margin: what must be covered is the view itself
+            visible = self._visible_item_rect()
+            nx, ny = self.display_data.shape
+            if (shown[0] <= max(0.0, visible.left()) and shown[1] <= max(0.0, visible.top())
+                    and shown[2] >= min(nx, visible.right())
+                    and shown[3] >= min(ny, visible.bottom())):
+                return
+        try:
+            tile = self.display_data[x0:x1:step, y0:y1:step]
+        except Exception as exc:
+            # The file was replaced or cut short under the window. The overview stays.
+            item.clear_detail()
+            self.lbl_val.setText(f"Value: unreadable ({exc})")
+            return
+        item.set_detail(self._to_rendered(self._render_base(tile)), x0, y0, step)
 
     def on_view_clicked(self, evt):
         """Remember where a right-click landed, as a display pixel.
@@ -2267,11 +2417,16 @@ class ImageViewer(QWidget):
                 self.lbl_x.setText(f"X: {x}")
                 self.lbl_y.setText(f"Y: {y}")
                 
-                if is_3d:
-                    z = self.slider_slice.value()
-                    val = self.display_data[z, x, y]
-                else:
-                    val = self.display_data[x, y]
+                try:
+                    if is_3d:
+                        z = self.slider_slice.value()
+                        val = self.display_data[z, x, y]
+                    else:
+                        val = self.display_data[x, y]
+                except (OSError, ValueError):
+                    # A large image is read from its file here, which can have changed
+                    self.lbl_val.setText("Value: unreadable")
+                    return
                 unit = self.value_unit_label()
                 # In parentheses, a bare "Unknown" after the number would read as part of it
                 if unit == UNKNOWN_UNIT:
